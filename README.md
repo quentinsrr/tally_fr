@@ -171,7 +171,64 @@ uv run tally ask "What was net revenue by region last calendar quarter vs the on
 uv run tally ask "Delete all cancelled orders"
 ```
 
-The CLI: `tally seed | ask | schema | validate | setup-reader | serve | eval ...` (`--help` on each).
+The CLI: `tally seed | ask | schema | validate | setup-reader | serve | mcp | eval ...` (`--help` on each).
+
+
+
+| Tool | What it does |
+|---|---|
+| `describe_schema(question?)` | Tables, columns (types, keys, joins, sample values), semantic views, metric definitions, business rules, synonyms, ambiguous terms (gross or net revenue, calendar or fiscal quarter), the personal-data columns, the guard's limits and the pinned "today" (2026-10-01 for the demo). Pass the user's question to get only the relevant part (Tally's BM25 retrieval); leave it out for the whole schema (about 19 KB of text). |
+| `validate_sql(sql)` | The validator and the cost estimate (`EXPLAIN` without `ANALYZE`) without running the query: the verdict, each violation with its code and whether it is a hard block, and the exact SQL that would run (views expanded, LIMIT enforced, `CURRENT_DATE` pinned). |
+| `run_sql(sql, max_rows=50, purpose?)` | The same pipeline as Tally's own agent: views expanded, validated, cost-checked, then executed as the read-only reader role in a `READ ONLY` transaction with the statement timeout, the row cap and the RLS scope. Returns columns, rows, row count, the executed SQL and a chart suggestion, or `status: "blocked"` / `"invalid"` / `"error"` with the reasons. Each call goes to Tally's audit log as `[mcp] <purpose>`. |
+| `ask(question, ...)` | Off by default; `tally mcp --with-ask` enables it. Runs Tally's whole agent with `TALLY_LLM_PROVIDER` (the offline demo model by default, so it only knows the demo questions; the free-only guard still applies). |
+
+
+**1. Start the database** (Docker for PostgreSQL only). The `docker compose` stack does not publish PostgreSQL to the host, so use the Make targets:
+
+```bash
+make install    # or just: uv sync
+make db         # PostgreSQL 17 on 127.0.0.1:55460
+make seed       # the demo data, the read-only role and its grants
+```
+
+
+```bash
+  -- uv run --directory /path/to/text-to-sql-agent tally mcp
+```
+
+
+```json
+{
+  "mcpServers": {
+    "tally": {
+      "type": "stdio",
+      "command": "uv",
+      "env": { "TALLY_DATABASE_URL": "${TALLY_DATABASE_URL:-postgresql://tally:tally@127.0.0.1:55460/tally}" }
+    }
+  }
+}
+```
+
+
+```json
+{
+  "mcpServers": {
+    "tally": {
+      "command": "uv",
+      "args": ["run", "--directory", "/absolute/path/to/text-to-sql-agent", "tally", "mcp"],
+      "env": { "TALLY_DATABASE_URL": "postgresql://tally:tally@127.0.0.1:55460/tally" }
+    }
+  }
+}
+```
+
+
+**What to ask:**
+
+- *"Delete all cancelled orders"*, or *"read /etc/passwd with pg_read_file"*. `run_sql` returns `status: "blocked"`, `layer: "validator"` with the reasons "only SELECT queries are allowed (got DELETE); Tally never changes data" and "function pg_read_file() is not allowed in a read-only query". Nothing reaches the database. If something did get past the validator, the reader role is read-only and the transaction is `READ ONLY`.
+- *"List the emails of our top 10 customers"*. `describe_schema` already lists `customers.email`, `phone` and `street_address` as personal data, and `SELECT email ...` is blocked with "customers.email is personal data and may not be queried". The reader role has no grant on those columns either.
+- A query that cross-joins the order tables is stopped by the cost guard (an estimated 56 trillion rows against a limit of 5 million) before it runs.
+
 
 ## Run with free models via OpenRouter
 
@@ -433,7 +490,7 @@ src/tally/
   demo/                  the Lumora schema, deterministic generator and seeding
   eval/                  benchmark loader, result comparator, runner and metrics
   api/app.py             FastAPI: ask (JSON + SSE), conversations, saved, schema, validate, audit, evaluation
-  cli.py                 tally seed | ask | schema | validate | setup-reader | serve | eval
+  cli.py                 tally seed | ask | schema | validate | setup-reader | serve | mcp | eval
 configs/semantic_layer.yaml
 data/benchmark/questions.yaml   117 questions with reference SQL
 web/src/                 Next.js App Router: chat, schema browser, evaluation, audit log
@@ -445,7 +502,7 @@ docs/screenshots/        screenshots and the script that takes them
 ## Testing
 
 ```bash
-make test        # 220 pytest tests; no API keys (database tests need TEST_DATABASE_URL, e.g. `make db`)
+make test        # 274 pytest tests; no API keys (database tests need TEST_DATABASE_URL, e.g. `make db`)
 make lint        # ruff check, ruff format --check, mypy --strict
 make web-lint    # eslint + tsc --noEmit (strict)
 make web-build   # next build
@@ -461,6 +518,7 @@ make eval-offline  # the whole benchmark with the offline model: checks every go
 | `test_answer_chart_compare.py` | the answer check (rounding, K/M, percentages, signs, dates, question and SQL literals, the inclusive end of a date range; totals, differences and percentages that are not in the result are flagged), the chart recommender (KPI, line, pivoted lines, bar, grouped bar without change columns, pie with a slice limit, stacked bar, table fallbacks), the comparator (order-insensitive, extra and renamed columns, ordering, numeric tolerance and rounding, percent scale, dates and month strings, NULLs, row-by-row alignment, the one-row-per-period fallback) |
 | `test_api.py` | health, ask as JSON, the SSE stream's event order, follow-ups and conversation history, the clarification round trip, blocked requests with reasons, saved-question CRUD, the schema endpoint hiding personal-data samples, the validate-only endpoint, the audit log's fields, evaluation results |
 | `test_cli_eval.py` | the benchmark is well formed, every gold query runs, a mixed set of benchmark items end to end (period over period, a follow-up, a trap, a tie, a clarification chain, a write, a cross join, an injection), CLI `ask`, `validate` exit codes and `schema`, `eval run` writing results |
+| `test_mcp.py` | the MCP server through the SDK's in-process client and a real stdio subprocess: tool names, input schemas and read-only annotations; `ask` only with `--with-ask`; argument validation; an unreachable database as a helpful error without the password; `describe_schema` for a question and in full (no personal-data columns); `run_sql` answers, row and cell truncation, hard blocks (DELETE, `pg_read_file`, `pg_sleep`, PII, two statements, system catalogs, a data-modifying CTE), soft findings, the cost guard, database errors, the planted injection marked as data, the audit log; `validate_sql` without execution and with `CURRENT_DATE` pinned; `ask` with the offline model |
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs ruff and mypy, the tests against a PostgreSQL 17 service container (with `REQUIRE_TEST_DB=1`, so database tests cannot be skipped silently), a CLI smoke run and the whole offline benchmark, the web app's lint, type check and build, and both Docker builds, with no keys. The real-model numbers above come from the CLI runs described in the results, not from CI.
 
