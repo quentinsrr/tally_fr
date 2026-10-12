@@ -79,6 +79,8 @@ class OpenAICompatibleModel:
             "temperature": temperature,
             "stream": False,
         }
+        if self.kind == "gateway":
+            del body["temperature"]
         if self.kind == "openrouter":
             if self.fallback_models:
                 body["models"] = [self.model, *self.fallback_models]
