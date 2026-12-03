@@ -18,7 +18,8 @@ from tally.sql.executor import run_owner_query
 from tally.sql.expand import expand_views
 
 ROOT = Path(__file__).resolve().parents[1]
-ITEMS = load_benchmark(ROOT / "data/benchmark/questions.yaml")
+LUMORA = ROOT / "examples" / "lumora"
+ITEMS = load_benchmark(LUMORA / "benchmark.yaml")
 runner = CliRunner()
 
 

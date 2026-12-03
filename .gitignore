@@ -38,3 +38,6 @@ report.xml
 .idea/
 .vscode/
 .DS_Store
+
+# Your own evaluation runs (the demo keeps its curated ones in examples/lumora/results)
+/results/

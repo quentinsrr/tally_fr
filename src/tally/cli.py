@@ -12,18 +12,18 @@ from rich.console import Console
 from rich.syntax import Syntax
 from rich.table import Table
 
-from tally.config import Settings
+from tally.config import Settings, load_settings
 from tally.logging_config import configure_logging
 
 app = typer.Typer(help="Tally: ask your database questions in plain English.", no_args_is_help=True)
-eval_app = typer.Typer(help="Evaluation runs (results go to results/).", no_args_is_help=True)
+eval_app = typer.Typer(help="Evaluation runs (results go to TALLY_RESULTS_DIR).", no_args_is_help=True)
 app.add_typer(eval_app, name="eval")
 console = Console()
 err = Console(stderr=True)
 
 
 def _settings(**overrides: Any) -> Settings:
-    settings = Settings()  # read the environment now (not the process-wide cached settings)
+    settings = load_settings()  # read the environment now (not the process-wide cached settings)
     configure_logging(settings.log_level, settings.log_format)
     return settings.model_copy(update={k: v for k, v in overrides.items() if v is not None})
 
@@ -401,7 +401,7 @@ def eval_compare() -> None:
 
     runs = {p.stem: json.loads(p.read_text()) for p in settings.results_dir.glob("*.json")}
     runs = {k: v for k, v in runs.items() if isinstance(v, dict) and "items" in v and v["config"].get("subset")}
-    ledger = settings.llm_ledger or Path("results/calls.jsonl")
+    ledger = settings.llm_ledger or Path(".cache/calls.jsonl")
     calls = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()] if ledger.exists() else []
 
     def prompt_tokens(name: str) -> int | None:
@@ -447,7 +447,7 @@ def eval_ledger() -> None:
     from collections import Counter
 
     settings = _settings()
-    ledger = settings.llm_ledger or Path("results/calls.jsonl")
+    ledger = settings.llm_ledger or Path(".cache/calls.jsonl")
     rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
     requested = sorted(
         {str(r.get("requested_model")) for r in rows} | {m for r in rows for m in r.get("fallback_models") or []}

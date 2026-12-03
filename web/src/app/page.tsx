@@ -23,6 +23,7 @@ function Chat() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Saved[]>([]);
+  const [company, setCompany] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const autoAsked = useRef(false);
 
@@ -30,6 +31,9 @@ function Chat() {
     api.saved().then(setSaved, () => setSaved([]));
   }, []);
   useEffect(loadSaved, [loadSaved]);
+  useEffect(() => {
+    api.health().then((h) => setCompany(h.company), () => setCompany(""));
+  }, []);
 
   const send = useCallback(
     async (body: AskBody, shown: string) => {
@@ -103,7 +107,7 @@ function Chat() {
         <div className="flex-1 space-y-10 px-8 py-8">
           {turns.length === 0 && (
             <div className="max-w-3xl">
-              <div className="flex items-center gap-2 text-[13px] font-medium text-tally"><SparkIcon width={16} height={16} /> Lumora demo database</div>
+              <div className="flex items-center gap-2 text-[13px] font-medium text-tally"><SparkIcon width={16} height={16} /> {company ? `${company} database` : "Your database"}</div>
               <h2 className="mt-2 text-[26px] leading-tight font-semibold tracking-tight">What do you want to know?</h2>
               <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-zinc-600">
                 Tally finds the relevant tables, writes SQL, checks that it can only read (no writes, no personal data, no runaway joins),

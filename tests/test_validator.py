@@ -15,8 +15,9 @@ from tally.sql.expand import expand_views
 from tally.sql.validator import SQLValidator, allowed_function_classes
 
 ROOT = Path(__file__).resolve().parents[1]
+LUMORA = ROOT / "examples" / "lumora"
 CATALOG = Catalog.from_json(json.loads((ROOT / "tests/fixtures/catalog.json").read_text()))
-LAYER = load_semantic_layer(ROOT / "configs/semantic_layer.yaml")
+LAYER = load_semantic_layer(LUMORA / "semantic_layer.yaml")
 VIEWS = {name: view.sql for name, view in LAYER.semantic_views.items()}
 
 

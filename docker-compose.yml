@@ -33,6 +33,8 @@ services:
       TALLY_DATABASE_URL: postgresql://tally:${POSTGRES_PASSWORD:-tally}@postgres:5432/tally
       TALLY_READER_PASSWORD: ${TALLY_READER_PASSWORD:-tally_reader}
       TALLY_LLM_PROVIDER: ${TALLY_LLM_PROVIDER:-fake}
+      # The demo profile: Lumora semantic layer, benchmark and results (see examples/lumora/lumora.env).
+      TALLY_ENV_FILE: examples/lumora/lumora.env
       TALLY_SEED_DEMO: "true"
       TALLY_CORS_ORIGINS: http://localhost:${WEB_PORT:-3000}
     volumes:

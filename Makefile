@@ -3,6 +3,9 @@
 
 DB_URL ?= postgresql://tally:tally@127.0.0.1:55460/tally
 export TALLY_DATABASE_URL ?= $(DB_URL)
+# Settings profile read by the tally commands below. The default is the Lumora demo; use your own with PROFILE=.env
+PROFILE ?= examples/lumora/lumora.env
+export TALLY_ENV_FILE ?= $(PROFILE)
 export TEST_DATABASE_URL ?= postgresql://tally:tally@127.0.0.1:55460/tally_test
 FREE_MODEL ?= nvidia/nemotron-3-super-120b-a12b:free
 FREE_FALLBACKS ?= nvidia/nemotron-3-ultra-550b-a55b:free,dots-studio/dots-3-note-preview:free
@@ -64,7 +67,7 @@ eval-real:  ## Full benchmark, ablations and model comparison with free models (
 	uv run tally eval compare
 	uv run tally eval ledger
 
-ledger:  ## Summarize the call ledger into results/calls_summary.json
+ledger:  ## Summarize the call ledger into <results dir>/calls_summary.json
 	uv run tally eval ledger
 
 docker-build:  ## Build the API and web images
@@ -73,5 +76,5 @@ docker-build:  ## Build the API and web images
 docker-up:  ## Everything in Docker: web :3000, API :8000, PostgreSQL with the demo data
 	docker compose up --build
 
-clean:  ## Remove caches (keeps results/)
+clean:  ## Remove caches (keeps evaluation results)
 	rm -rf .pytest_cache .mypy_cache .ruff_cache .hypothesis web/.next

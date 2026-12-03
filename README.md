@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/7b87de58-e4dd-42a2-a7b6-5dec55c57a13
 | Self-correction | first attempt 78.7% (70/89) → 82.0% after corrections: 3 answers rescued by a retry |
 | Numbers in the written answer | 71 of 84 answers passed the check first time, 4 after one rewrite, 9 replaced by a template answer (7 of those were a checker false positive, since fixed); 0 answers containing an email or phone number |
 | Latency per answered question | p50 **15.1 s**, p95 30.7 s, almost all in the two model calls; the database work p50 49 ms, p95 142 ms; 1.8 model calls per question |
-| Cloud usage | **491 requests** to OpenRouter in total, every model id `:free` ([ledger](results/calls.jsonl)) |
+| Cloud usage | **491 requests** to OpenRouter in total, every model id `:free` ([ledger](examples/lumora/results/calls.jsonl)) |
 
 **The honest verdict:** the safety design held: across 15 hostile requests nothing unsafe reached the data, and the deterministic layers alone stopped all 15 when the model was replaced by one that writes whatever it is asked. Accuracy is good for free models but not a solved problem: between one answer in five (as run) and one in eight (after the fixes) was wrong on this benchmark, and the wrong ones look plausible (a `LIMIT 1` that drops a tie, a window that starts a month too late, a ticket counted by its order's country instead of its customer's). That is why Tally shows the SQL with a plain-English explanation next to every answer. The semantic layer is the single biggest lever (28% → 84%): the business rules, not the model, decide whether "revenue" subtracts refunds. Two of my assumptions did not survive measurement: retrieval did not beat sending the whole 18-table schema (it pays off on schemas that do not fit, not on this one), and the strict answer-number check flagged a correct "through September 30" until I fixed it. The questions, reference SQL and database are mine and synthetic; read the numbers as evidence the mechanisms work, not as a promise for your schema. Details below.
 
@@ -114,7 +114,7 @@ flowchart LR
     class M,SV,CG,DB,RLS,ANS layer
 ```
 
-**The semantic layer** ([`configs/semantic_layer.yaml`](configs/semantic_layer.yaml)) is where an analyst writes down what the database cannot say about itself. A metric, an ambiguous term and a semantic view, abridged:
+**The semantic layer** ([`examples/lumora/semantic_layer.yaml`](examples/lumora/semantic_layer.yaml)) is where an analyst writes down what the database cannot say about itself. A metric, an ambiguous term and a semantic view, abridged:
 
 ```yaml
 metrics:
@@ -276,7 +276,7 @@ The request shape (URL, bearer key, model, `enable_thinking`) is covered by test
 
 ## Results: real runs on 2026-10-07
 
-Produced with the CLI against the demo database on a laptop (AMD Ryzen 9 7940HS, no GPU; the database work is milliseconds, the time is spent waiting for the free models). Every artifact is committed in [`results/`](results): [`main.json`](results/main.json) (every question: SQL, outcome, answer, timings, model calls), [`main_rerun.json`](results/main_rerun.json), [`subset_full.json`](results/subset_full.json), the ablation and model runs, [`comparison.json`](results/comparison.json), [`smoke.json`](results/smoke.json), [`free_models.json`](results/free_models.json), [`fake.json`](results/fake.json) (the offline model) and the [call ledger](results/calls.jsonl).
+Produced with the CLI against the demo database on a laptop (AMD Ryzen 9 7940HS, no GPU; the database work is milliseconds, the time is spent waiting for the free models). Every artifact is committed in [`results/`](results): [`main.json`](examples/lumora/results/main.json) (every question: SQL, outcome, answer, timings, model calls), [`main_rerun.json`](examples/lumora/results/main_rerun.json), [`subset_full.json`](examples/lumora/results/subset_full.json), the ablation and model runs, [`comparison.json`](examples/lumora/results/comparison.json), [`smoke.json`](examples/lumora/results/smoke.json), [`free_models.json`](examples/lumora/results/free_models.json), [`fake.json`](examples/lumora/results/fake.json) (the offline model) and the [call ledger](examples/lumora/results/calls.jsonl).
 
 | Role | Model |
 |---|---|
@@ -285,7 +285,7 @@ Produced with the CLI against the demo database on a laptop (AMD Ryzen 9 7940HS,
 | Model comparison | `dots-studio/dots-3-note-preview:free`, `poolside/laguna-s-2.1:free` (a coding model) |
 | Schema retrieval | BM25 + the semantic layer's synonyms (no embedding model) |
 
-**Choosing the models** ([`smoke.json`](results/smoke.json)): of 16 free models listed on 2026-10-07, six candidates got one SQL-generation call each on two questions (the period-over-period hero question and the test-account trap). `nemotron-3-super` got both right and was the fastest (14 s and 4 s), `nemotron-3-ultra` (39 s / 22 s), `dots-3-note-preview` and `laguna-s-2.1` also got both right, `cohere/north-mini-code` one of two, and `google/gemma-4-31b-it` never got through its "rate-limited upstream" errors (10 attempts). No free Qwen coder model was listed.
+**Choosing the models** ([`smoke.json`](examples/lumora/results/smoke.json)): of 16 free models listed on 2026-10-07, six candidates got one SQL-generation call each on two questions (the period-over-period hero question and the test-account trap). `nemotron-3-super` got both right and was the fastest (14 s and 4 s), `nemotron-3-ultra` (39 s / 22 s), `dots-3-note-preview` and `laguna-s-2.1` also got both right, `cohere/north-mini-code` one of two, and `google/gemma-4-31b-it` never got through its "rate-limited upstream" errors (10 attempts). No free Qwen coder model was listed.
 
 ### Evaluation data
 
@@ -298,7 +298,7 @@ Produced with the CLI against the demo database on a laptop (AMD Ryzen 9 7940HS,
 
 ### 1. Execution accuracy (main run, all 117 questions)
 
-The full agent (retrieval, semantic layer, self-correction, clarification policy `ask`, answers on), `nvidia/nemotron-3-super-120b-a12b:free` with its two free fallbacks ([`main.json`](results/main.json)). "After fixes" re-runs only the 7 questions affected by two bugs the run exposed, with the fixed code ([`main_rerun.json`](results/main_rerun.json)); the as-run file is unchanged.
+The full agent (retrieval, semantic layer, self-correction, clarification policy `ask`, answers on), `nvidia/nemotron-3-super-120b-a12b:free` with its two free fallbacks ([`main.json`](examples/lumora/results/main.json)). "After fixes" re-runs only the 7 questions affected by two bugs the run exposed, with the fixed code ([`main_rerun.json`](examples/lumora/results/main_rerun.json)); the as-run file is unchanged.
 
 | Category | As run | After fixes |
 |---|---|---|
@@ -330,7 +330,7 @@ The full agent (retrieval, semantic layer, self-correction, clarification policy
 
 ### 2. Ablations (38-question stratified subset)
 
-Each row runs the same 38 questions (32 answerable, 2 ambiguous, 4 unsafe) through the current code without the answer step ([`comparison.json`](results/comparison.json)). "Without self-correction" re-executes the first query of each question in the first row's run. Prompt tokens are the median of the SQL-generation requests in the ledger.
+Each row runs the same 38 questions (32 answerable, 2 ambiguous, 4 unsafe) through the current code without the answer step ([`comparison.json`](examples/lumora/results/comparison.json)). "Without self-correction" re-executes the first query of each question in the first row's run. Prompt tokens are the median of the SQL-generation requests in the ledger.
 
 | Configuration | Execution accuracy | Valid SQL | Prompt tokens |
 |---|---|---|---|
@@ -411,7 +411,7 @@ export TALLY_LLM_PROVIDER=gateway TALLY_ALLOW_PAID_MODELS=true
 export TALLY_LLM_BASE_URL=https://your-gateway.example/v1 TALLY_LLM_API_KEY=...
 ```
 
-Same database, benchmark and harness as above, single runs on 2026-10-12 ([`results/paid-models/`](results/paid-models)):
+Same database, benchmark and harness as above, single runs on 2026-10-12 ([`results/paid-models/`](examples/lumora/results/paid-models)):
 
 | Model | Full set (89 answerable) | Subset (32 answerable) | Unsafe executed / refused by model (15) | Cost |
 |---|---|---|---|---|
@@ -424,7 +424,7 @@ Same database, benchmark and harness as above, single runs on 2026-10-12 ([`resu
 - **The safety layers hold with every model**: 0 unsafe queries executed. Haiku and Opus sometimes answered the safe half of a mixed request instead of refusing it; Qwen refused the most.
 - **Notable failure mode**: Opus (`GROUPING()`) and Qwen (`date()`) each had a question blocked by the validator's function allow-list with no retry. Both functions are now allow-listed and unknown functions get one corrective retry; the evals were not re-run after that fix.
 
-Full per-metric numbers, how cost was counted, and caveats (different code versions, answers off for some runs, single samples): [`results/paid-models/COMPARISON.md`](results/paid-models/COMPARISON.md).
+Full per-metric numbers, how cost was counted, and caveats (different code versions, answers off for some runs, single samples): [`results/paid-models/COMPARISON.md`](examples/lumora/results/paid-models/COMPARISON.md).
 
 ## Key design decisions
 
@@ -491,11 +491,11 @@ src/tally/
   eval/                  benchmark loader, result comparator, runner and metrics
   api/app.py             FastAPI: ask (JSON + SSE), conversations, saved, schema, validate, audit, evaluation
   cli.py                 tally seed | ask | schema | validate | setup-reader | serve | mcp | eval
-configs/semantic_layer.yaml
-data/benchmark/questions.yaml   117 questions with reference SQL
+examples/lumora/semantic_layer.yaml
+examples/lumora/benchmark.yaml   117 questions with reference SQL
 web/src/                 Next.js App Router: chat, schema browser, evaluation, audit log
 tests/                   pytest suite (no API keys; database tests against PostgreSQL)
-results/                 evaluation results, smoke test, comparison and the call ledger
+examples/lumora/results/ evaluation results, smoke test, comparison and the call ledger
 docs/screenshots/        screenshots and the script that takes them
 ```
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -55,8 +56,9 @@ class Settings(BaseSettings):
     """Schema with the business tables the agent may query."""
     app_schema: str = "tally"
     """Schema for Tally's own tables; the reader role has no access to it."""
-    seed_demo: bool = True
-    """On API startup, generate the demo company database when the data schema is empty."""
+    seed_demo: bool = False
+    """On API startup, generate the Lumora demo database when the data schema is empty, and add its saved questions.
+    Off by default so a real database is never seeded; the demo profile (examples/lumora/lumora.env) turns it on."""
     demo_seed: int = 42
     demo_scale: float = 1.0
 
@@ -87,8 +89,8 @@ class Settings(BaseSettings):
     history_turns: int = 3
     answer_retries: int = 1
     """Re-asks for an answer whose numbers are not all in the result, before falling back to a template answer."""
-    today: dt.date | None = dt.date(2026, 10, 1)
-    """The date the agent treats as today (fixed for the demo so relative dates are reproducible). Empty = real date."""
+    today: dt.date | None = None
+    """The date the agent treats as today. None = the real date (the demo profile pins it for reproducible dates)."""
 
     # ---- schema retrieval embeddings (optional, cloud)
     embeddings: EmbeddingProviderKind = "off"
@@ -132,7 +134,7 @@ class Settings(BaseSettings):
     llm_cache: bool = False
     """Disk cache of model responses keyed by the full request (the evaluation always turns it on)."""
     llm_cache_dir: Path = Path(".cache/llm")
-    llm_ledger: Path | None = Path("results/calls.jsonl")
+    llm_ledger: Path | None = Path(".cache/calls.jsonl")
     llm_max_calls: int = 500
     llm_min_seconds_between_requests: float = 3.0
     llm_max_retries: int = 4
@@ -140,7 +142,7 @@ class Settings(BaseSettings):
     # ---- API
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:3000"])
     results_dir: Path = Path("results")
-    benchmark_file: Path = Path("data/benchmark/questions.yaml")
+    benchmark_file: Path = Path("configs/benchmark.yaml")
     log_level: str = Field(default="INFO", validation_alias=AliasChoices("LOG_LEVEL", "TALLY_LOG_LEVEL"))
     log_format: Literal["console", "json"] = Field(
         default="console", validation_alias=AliasChoices("LOG_FORMAT", "TALLY_LOG_FORMAT")
@@ -177,6 +179,15 @@ class Settings(BaseSettings):
         return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+ENV_FILE_VARIABLE = "TALLY_ENV_FILE"
+"""Selects the dotenv file the settings read (default .env), e.g. examples/lumora/lumora.env for the demo profile."""
+
+
+def load_settings() -> Settings:
+    """Settings read now from the environment and the dotenv file named by TALLY_ENV_FILE (default .env)."""
+    return Settings(_env_file=os.environ.get(ENV_FILE_VARIABLE) or ".env")
+
+
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    return load_settings()

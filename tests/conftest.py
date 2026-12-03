@@ -3,6 +3,7 @@ container); they are skipped without it unless REQUIRE_TEST_DB=1. No test needs 
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 from collections.abc import Callable, Iterator, Sequence
@@ -18,6 +19,7 @@ from tally.llm.base import Completion, Message
 from tally.services import Services, build_services
 
 ROOT = Path(__file__).resolve().parents[1]
+LUMORA = ROOT / "examples" / "lumora"
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "")
 
 
@@ -32,16 +34,23 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(skip)
 
 
+@pytest.fixture(autouse=True)
+def _demo_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Commands that read their settings from the environment (CLI, MCP) use the Lumora demo profile."""
+    monkeypatch.setenv("TALLY_ENV_FILE", str(LUMORA / "lumora.env"))
+
+
 def make_settings(**overrides: Any) -> Settings:
     base: dict[str, Any] = {
         "database_url": TEST_DATABASE_URL or "postgresql://tally:tally@localhost:5432/tally_test",
         "llm_provider": "fake",
         "llm_ledger": None,
         "llm_cache": False,
-        "semantic_layer_file": ROOT / "configs" / "semantic_layer.yaml",
-        "benchmark_file": ROOT / "data" / "benchmark" / "questions.yaml",
-        "results_dir": ROOT / "results",
+        "semantic_layer_file": LUMORA / "semantic_layer.yaml",
+        "benchmark_file": LUMORA / "benchmark.yaml",
+        "results_dir": LUMORA / "results",
         "seed_demo": True,
+        "today": dt.date(2026, 10, 1),
         "log_level": "WARNING",
     }
     base.update(overrides)

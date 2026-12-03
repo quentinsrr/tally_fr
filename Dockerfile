@@ -24,8 +24,7 @@ WORKDIR /app
 
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --chown=app:app configs ./configs
-COPY --chown=app:app data ./data
-COPY --chown=app:app results ./results
+COPY --chown=app:app examples ./examples
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

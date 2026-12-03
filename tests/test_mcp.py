@@ -17,6 +17,7 @@ from tally.mcp_server import DATA_NOTICE, MAX_CELL_CHARS, TallyTools, build_serv
 from tally.services import Services
 
 ROOT = Path(__file__).resolve().parents[1]
+LUMORA = ROOT / "examples" / "lumora"
 TALLY = Path(sys.executable).with_name("tally")
 REVENUE_SQL = (
     "SELECT region_code, SUM(net_revenue_usd) AS net_revenue FROM order_revenue "
@@ -242,7 +243,8 @@ def test_stdio_end_to_end(seeded: Settings, tmp_path: Path) -> None:
         args=["mcp"],
         env={
             "TALLY_DATABASE_URL": seeded.database_url,
-            "TALLY_SEMANTIC_LAYER_FILE": str(ROOT / "configs" / "semantic_layer.yaml"),
+            "TALLY_ENV_FILE": str(LUMORA / "lumora.env"),
+            "TALLY_SEMANTIC_LAYER_FILE": str(LUMORA / "semantic_layer.yaml"),
             "TALLY_LLM_LEDGER": "",
             "TALLY_LOG_LEVEL": "WARNING",
         },

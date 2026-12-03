@@ -18,7 +18,8 @@ from tally.schema.semantic import SemanticLayer, load_semantic_layer
 from tally.services import Services
 
 ROOT = Path(__file__).resolve().parents[1]
-LAYER = load_semantic_layer(ROOT / "configs/semantic_layer.yaml")
+LUMORA = ROOT / "examples" / "lumora"
+LAYER = load_semantic_layer(LUMORA / "semantic_layer.yaml")
 CATALOG = Catalog.from_json(json.loads((ROOT / "tests/fixtures/catalog.json").read_text()), LAYER)
 
 
@@ -136,7 +137,7 @@ def test_ambiguity_patterns(question: str, pending: set[str]) -> None:
 
 
 def test_metric_definitions_live_in_the_layer_file() -> None:
-    raw = yaml.safe_load((ROOT / "configs/semantic_layer.yaml").read_text())
+    raw = yaml.safe_load((LUMORA / "semantic_layer.yaml").read_text())
     assert "refund" in raw["metrics"]["net_revenue"]["description"].lower()
     assert "is_test_account" in raw["semantic_views"]["order_revenue"]["sql"]
 
