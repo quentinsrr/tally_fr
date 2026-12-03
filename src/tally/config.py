@@ -162,6 +162,9 @@ class Settings(BaseSettings):
     llm_min_seconds_between_requests: float = 3.0
     llm_max_retries: int = 4
 
+    trace_dir: Path | None = Path(".cache/traces")
+    """One JSON trace per question (prompts, attempts, SQL, violations, costs, errors). Empty = off."""
+
     # ---- API
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:3000"])
     results_dir: Path = Path("results")
@@ -175,6 +178,11 @@ class Settings(BaseSettings):
     @classmethod
     def _split_lists(cls, value: object) -> object:
         return _split(value)
+
+    @field_validator("trace_dir", mode="before")
+    @classmethod
+    def _empty_path(cls, value: object) -> object:
+        return None if value == "" else value
 
     @field_validator("today", mode="before")
     @classmethod

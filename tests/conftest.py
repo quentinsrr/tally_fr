@@ -45,6 +45,7 @@ def make_settings(**overrides: Any) -> Settings:
         "database_url": TEST_DATABASE_URL or "postgresql://tally:tally@localhost:5432/tally_test",
         "llm_provider": "fake",
         "llm_ledger": None,
+        "trace_dir": None,
         "llm_cache": False,
         "semantic_layer_file": LUMORA / "semantic_layer.yaml",
         "benchmark_file": LUMORA / "benchmark.yaml",

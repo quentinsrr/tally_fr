@@ -97,6 +97,63 @@ def llm_check(
         console.print(f"answer step model: {settings.llm_answer_model}")
 
 
+@app.command()
+def trace(
+    path: Annotated[Path | None, typer.Argument(help="A trace file (default: the latest in TALLY_TRACE_DIR)")] = None,
+    prompts: Annotated[bool, typer.Option(help="Also print the full prompts sent to the model")] = False,
+) -> None:
+    """Explain one question after the fact: each attempt's SQL, what the validator, cost guard, database and
+    result checks said, then the answer check."""
+    settings = _settings()
+    if path is None:
+        files = sorted((settings.trace_dir or Path(".cache/traces")).glob("*.json"))
+        if not files:
+            err.print("no trace yet (TALLY_TRACE_DIR is empty or off)")
+            raise typer.Exit(1)
+        path = files[-1]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    res = data["result"]
+    console.print(f"[bold]{res['question']}[/bold]  [dim]{path.name}[/dim]")
+    console.print(
+        f"status={res['status']}  model={data['model']}  dialect={data['dialect']}  "
+        f"llm_calls={res['llm_calls']}  corrections={res['corrections']}  {res['total_ms'] / 1000:.1f} s"
+    )
+    if res.get("retrieval"):
+        console.print(f"retrieval: {json.dumps(res['retrieval'], default=str)[:300]}")
+    for number, attempt in enumerate(res["attempts"], 1):
+        colour = "green" if attempt["stage"] == "ok" else "yellow"
+        console.print(f"\n[{colour}]attempt {number}: {attempt['stage']}[/{colour}]")
+        if attempt["sql"]:
+            console.print(Syntax(attempt["sql"], "sql", word_wrap=True))
+        if attempt.get("executed_sql") and attempt["executed_sql"] != attempt["sql"]:
+            console.print("[dim]executed:[/dim]")
+            console.print(Syntax(attempt["executed_sql"], "sql", word_wrap=True))
+        for violation in (attempt.get("validation") or {}).get("violations", []):
+            hard = "hard" if violation.get("hard") else "soft"
+            console.print(f"  [red]{violation['code']}[/red] ({hard}): {violation['message']}")
+        if attempt.get("plan_cost") is not None:
+            console.print(f"  plan cost: {attempt['plan_cost']:,.0f}")
+        if attempt.get("error"):
+            console.print(f"  [red]error:[/red] {attempt['error']}")
+        if attempt.get("row_count") is not None:
+            console.print(f"  rows: {attempt['row_count']}")
+    if res.get("result_issues"):
+        console.print(f"\n[yellow]result issues left:[/yellow] {'; '.join(res['result_issues'])}")
+    if res.get("answer"):
+        check = res.get("answer_check") or {}
+        console.print(f"\nanswer ({res.get('answer_source')}): {res['answer']}")
+        for key in ("unsupported", "issues"):
+            if check.get(key):
+                console.print(f"  [yellow]{key}:[/yellow] {check[key]}")
+    if res.get("error"):
+        console.print(f"\n[red]{res['error']}[/red]")
+    if prompts:
+        for stage, messages in data.get("prompts", {}).items():
+            for message in messages:
+                console.rule(f"{stage} / {message['role']}")
+                console.print(message["content"], markup=False)
+
+
 @app.command("setup-reader")
 def setup_reader_command(
     tables: Annotated[str | None, typer.Option(help="Comma-separated tables to allow (default: all)")] = None,

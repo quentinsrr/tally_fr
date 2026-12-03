@@ -92,7 +92,8 @@ class Ambiguity(_Strict):
 
 class Reporting(_Strict):
     timezone: str = "UTC"
-    currency: str = "USD"
+    currency: str = ""
+    """ISO code of the amounts (EUR, USD...). When set, an answer naming another currency is sent back."""
     fiscal_year_start_month: int = 1
     first_data_date: str | None = None
     last_data_date: str | None = None

@@ -87,6 +87,7 @@ def agent_config(settings: Settings) -> AgentConfig:
         temperature=settings.llm_temperature,
         today=settings.effective_today,
         region_scope=settings.region_scope,
+        trace_dir=settings.trace_dir,
     )
 
 

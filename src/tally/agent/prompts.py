@@ -151,7 +151,14 @@ EMPTY_RESULT_FEEDBACK = (
 
 
 def answer_user_message(
-    *, question: str, explanation: str, columns: list[str], rows: list[list[Any]], row_count: int, truncated: bool
+    *,
+    question: str,
+    explanation: str,
+    columns: list[str],
+    rows: list[list[Any]],
+    row_count: int,
+    truncated: bool,
+    currency: str = "",
 ) -> str:
     payload = {"columns": columns, "rows": rows[:40], "row_count": row_count, "truncated": truncated}
     shown = "" if row_count <= 40 else f" (first 40 of {row_count} rows shown)"
@@ -159,17 +166,21 @@ def answer_user_message(
         [
             f"{QUESTION_HEADING} {question}",
             f"WHAT THE QUERY DOES: {explanation}",
+            *([f"CURRENCY: amounts are in {currency}."] if currency else []),
             f"{RESULT_HEADING}{shown} {json.dumps(payload, default=str)}",
         ]
     )
 
 
-def answer_correction_message(unsupported: list[str]) -> str:
-    listed = ", ".join(unsupported)
-    return (
-        f"These numbers are not in the result: {listed}. Rewrite the answer using only numbers that appear in the "
-        "result (rounding is fine)."
-    )
+def answer_correction_message(unsupported: list[str], issues: list[str] = ()) -> str:  # type: ignore[assignment]
+    parts = []
+    if unsupported:
+        parts.append(
+            f"These numbers are not in the result: {', '.join(unsupported)}. Use only numbers that appear in the "
+            "result (rounding is fine)."
+        )
+    parts.extend(f"Problem: {issue}." for issue in issues)
+    return " ".join(parts) + " Rewrite the answer."
 
 
 # ---- parsing ----------------------------------------------------------------------------------------------------

@@ -3,7 +3,10 @@ the cost guard, clarification policy, follow-ups, the answer-number check and th
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -264,3 +267,50 @@ def test_answer_step_can_use_a_separate_model(agent_factory: Factory) -> None:
     assert result.status == "answered" and result.answer_source == "model"
     assert len(sql_model.prompts) == 1 and len(agent.answer_llm.prompts) == 1
     assert result.served_models == ["scripted/test", "scripted/answer"]
+
+
+MONTHLY = (
+    "SELECT date_trunc('month', ordered_at)::date AS month, ROUND(SUM(net_revenue_usd), 2) AS net_revenue_usd "
+    "FROM order_revenue WHERE ordered_at >= DATE '2026-07-01' AND ordered_at < DATE '2026-10-01' GROUP BY 1 ORDER BY 1"
+)
+QUARTER_TOTAL = (
+    "SELECT ROUND(SUM(net_revenue_usd), 2) AS net_revenue_usd FROM order_revenue "
+    "WHERE ordered_at >= DATE '2026-07-01' AND ordered_at < DATE '2026-10-01'"
+)
+
+
+def test_result_without_the_asked_time_grain_is_sent_back_once(agent_factory: Factory) -> None:
+    agent, model = agent_factory([sql_reply(QUARTER_TOTAL), sql_reply(MONTHLY), "Net revenue is shown by month."])
+    result = agent.run("What was net revenue per month in the third calendar quarter of 2026?")
+    assert result.status == "answered" and result.corrections == 1 and result.row_count == 3
+    assert [a.stage for a in result.attempts] == ["shape", "ok"] and result.result_issues == []
+    feedback = model.prompts[1][-1]["content"]
+    assert "one row per month" in feedback and "no month column" in feedback
+
+
+def test_shape_problem_left_after_the_retry_is_reported_not_fatal(agent_factory: Factory) -> None:
+    agent, _ = agent_factory([sql_reply(QUARTER_TOTAL), sql_reply(QUARTER_TOTAL), "Total net revenue in Q3."])
+    result = agent.run("What was net revenue per month in the third calendar quarter of 2026?")
+    assert result.status == "answered" and result.result_issues and "month" in result.result_issues[0]
+
+
+def test_answer_in_another_currency_or_grain_is_rewritten(agent_factory: Factory) -> None:
+    bad = "Q3 net revenue was 100 euros per month."
+    agent, model = agent_factory([sql_reply(QUARTER_TOTAL), bad, bad])
+    result = agent.run("What was net revenue in the third calendar quarter of 2026?")
+    assert result.status == "answered" and result.answer_source == "template"
+    issues = (result.answer_check or {})["issues"]
+    assert any("EUR" in i for i in issues) and any("month" in i for i in issues)
+    correction = model.prompts[2][-1]["content"]
+    assert "amounts are in USD" in correction and "per month" in correction
+
+
+def test_trace_file_has_prompts_and_attempts(agent_factory: Factory, tmp_path: Path) -> None:
+    agent, _ = agent_factory([sql_reply(NET_BY_REGION), "North America led."])
+    agent.config = replace(agent.config, trace_dir=tmp_path)
+    result = agent.run("What was net revenue by region last calendar quarter?")
+    (trace_file,) = tmp_path.glob("*.json")
+    trace = json.loads(trace_file.read_text())
+    assert trace["result"]["conversation_id"] == result.conversation_id and trace["dialect"] == "postgres"
+    assert trace["result"]["attempts"][0]["stage"] == "ok" and "order_revenue" in trace["result"]["executed_sql"]
+    assert trace["prompts"]["generation"][0]["role"] == "system" and trace["prompts"]["answer"]

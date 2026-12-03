@@ -7,9 +7,11 @@ Each stage emits a step event, which the API streams to the browser as server-se
 from __future__ import annotations
 
 import datetime as dt
+import json
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from tally.agent.answer_check import AnswerCheck, check_answer, template_answer
@@ -23,6 +25,7 @@ from tally.agent.clarify import (
 )
 from tally.agent.prompts import (
     ANSWER_SYSTEM,
+    DIALECT_NAMES,
     EMPTY_RESULT_FEEDBACK,
     NULL_RESULT_FEEDBACK,
     ModelPlan,
@@ -36,6 +39,7 @@ from tally.agent.prompts import (
     generation_user_message,
     parse_plan,
 )
+from tally.agent.result_check import answer_issues, result_issues
 from tally.agent.store import AuditRecord, Store, TurnRecord
 from tally.llm.base import ChatModel, LLMError, Message
 from tally.schema.catalog import Catalog
@@ -67,6 +71,8 @@ class AgentConfig:
     today: dt.date = dt.date(2026, 10, 1)
     region_scope: str = "*"
     generate_answer: bool = True
+    trace_dir: Path | None = None
+    """When set, one JSON file per question with the prompts, every attempt and the result (see `tally trace`)."""
 
 
 @dataclass
@@ -115,6 +121,8 @@ class AgentResult:
     answer: str = ""
     answer_check: dict[str, Any] | None = None
     answer_source: str = ""
+    result_issues: list[str] = field(default_factory=list)
+    """Shape problems left after the correction budget (e.g. "per month" asked, no month column): shown, not fatal."""
     clarification: dict[str, Any] | None = None
     blocked: dict[str, Any] | None = None
     error: str = ""
@@ -159,6 +167,7 @@ class Agent:
         self.store = store
         self.config = config
         self.views = {name: view.sql for name, view in catalog.views.items()} if config.semantic_layer else {}
+        self.dimensions = _dimension_names(catalog)
 
     # ---- public ---------------------------------------------------------------------------------------------
     def run(
@@ -190,6 +199,7 @@ class Agent:
         result.resolved = resolved
         result.total_ms = round((time.monotonic() - started) * 1000, 1)
         self._persist(result)
+        self._write_trace(result, sink)
         sink.emit("done", result.to_dict())
         return result
 
@@ -277,6 +287,7 @@ class Agent:
                 ),
             },
         ]
+        sink.prompts["generation"] = messages
         query_result = self._generate_and_run(result, sink, messages)
         if query_result is None:
             return
@@ -396,7 +407,7 @@ class Agent:
             if exc.permission:
                 self._block(result, sink, "database", [str(exc)], plan.sql)
                 return None
-            return f"PostgreSQL error: {exc}", False
+            return f"{DIALECT_NAMES.get(self.validator.dialect, 'database')} error: {exc}", False
         result.db_ms += (time.monotonic() - t1) * 1000
         result.plan_cost = cost.total_cost
         attempt.plan_cost = cost.total_cost
@@ -439,7 +450,7 @@ class Agent:
             if exc.permission:
                 self._block(result, sink, "database", [str(exc)], plan.sql)
                 return None
-            return f"PostgreSQL error: {exc}", False
+            return f"{DIALECT_NAMES.get(self.validator.dialect, 'database')} error: {exc}", False
         result.db_ms += (time.monotonic() - t2) * 1000
         attempt.row_count = query_result.row_count
         result.columns = [c.name for c in query_result.columns]
@@ -461,6 +472,14 @@ class Agent:
         if (query_result.row_count == 0 or all_null) and not empty_retry_used and attempt_no < cfg.max_corrections:
             attempt.stage = "empty"
             return (NULL_RESULT_FEEDBACK if all_null else EMPTY_RESULT_FEEDBACK), True
+        issues = result_issues(result.question, result.columns, result.column_types, result.row_count, self.dimensions)
+        shape_retry_used = any(a.stage == "shape" for a in result.attempts)
+        if issues and not shape_retry_used and attempt_no < cfg.max_corrections:
+            attempt.stage = "shape"
+            attempt.error = "; ".join(issues)
+            sink.step("correction", "The result does not match the question; asking for a fix", {"issues": issues})
+            return "it ran, but " + "; and ".join(issues) + ".", False
+        result.result_issues = issues
         attempt.stage = "ok"
         sink.step(
             "result",
@@ -470,6 +489,7 @@ class Agent:
                 "rows": result.rows[:200],
                 "row_count": result.row_count,
                 "truncated": result.truncated,
+                "issues": issues,
             },
         )
         return query_result
@@ -488,9 +508,11 @@ class Agent:
                     rows=rows,
                     row_count=result.row_count,
                     truncated=result.truncated,
+                    currency=self._currency(),
                 ),
             },
         ]
+        sink.prompts["answer"] = messages
         check: AnswerCheck | None = None
         answer = ""
         for attempt in range(self.config.answer_retries + 1):
@@ -511,11 +533,13 @@ class Agent:
                 sql=result.sql,
                 today=self.config.today,
             )
+            check.issues = answer_issues(answer, result.columns, result.column_types, self._currency())
+            check.ok = check.ok and not check.issues
             if check.ok:
                 result.answer_source = "model" if attempt == 0 else "model_retry"
                 break
             messages.append({"role": "assistant", "content": answer})
-            messages.append({"role": "user", "content": answer_correction_message(check.unsupported)})
+            messages.append({"role": "user", "content": answer_correction_message(check.unsupported, check.issues)})
         if check is None or not check.ok:
             first_check = check
             answer = template_answer(result.columns, rows, result.row_count, result.truncated)
@@ -531,6 +555,7 @@ class Agent:
             )
             if first_check is not None:
                 check.unsupported = first_check.unsupported
+                check.issues = first_check.issues  # why the model's answer was replaced
         result.answer = answer
         result.answer_check = check.to_dict()
         sink.step(
@@ -557,6 +582,28 @@ class Agent:
         if completion.model and completion.model not in result.served_models:
             result.served_models.append(completion.model)
         return completion.text
+
+    def _write_trace(self, result: AgentResult, sink: _Sink) -> None:
+        """Everything needed to see why a query was wrong: the exact prompts, each attempt's raw, expanded and
+        executed SQL with its violations, plan cost and error, the result shape checks and the answer check.
+        Rows are cut to 20; a trace never leaves the machine."""
+        directory = self.config.trace_dir
+        if directory is None:
+            return
+        data = result.to_dict()
+        data["rows"] = data["rows"][:20]
+        data["steps"] = [{k: v for k, v in s.items() if k != "detail" or s["kind"] != "result"} for s in data["steps"]]
+        trace = {"model": self.llm.label, "dialect": self.validator.dialect, "result": data, "prompts": sink.prompts}
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        path = directory / f"{stamp}-{result.conversation_id[:8]}-{result.status}.json"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(trace, indent=1, default=str, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            return  # a trace must never break an answer
+
+    def _currency(self) -> str:
+        return self.catalog.layer.reporting.currency if self.config.semantic_layer else ""
 
     @staticmethod
     def _repeated_one_retry_violation(result: AgentResult) -> bool:
@@ -627,10 +674,26 @@ class Agent:
         )
 
 
+def _dimension_names(catalog: Catalog) -> set[str]:
+    """Names a "by <word>" in a question may refer to: tables, views, columns and semantic-layer synonyms."""
+    names: set[str] = set()
+    for table in [*catalog.tables.values(), *catalog.views.values()]:
+        names.add(table.name)
+        names.update(table.synonyms)
+        for column in table.columns:
+            names.add(column.name)
+            names.update(part for part in column.name.split("_") if len(part) >= 4)
+    for canonical, words in catalog.layer.synonyms.items():
+        names.add(canonical)
+        names.update(words)
+    return {n.lower() for n in names if n}
+
+
 class _Sink:
     def __init__(self, result: AgentResult, emit: Emit | None) -> None:
         self.result = result
         self._emit = emit
+        self.prompts: dict[str, list[Message]] = {}
 
     def step(self, kind: str, title: str, detail: dict[str, Any] | None = None, started: float | None = None) -> None:
         ms = round((time.monotonic() - started) * 1000, 1) if started is not None else 0.0

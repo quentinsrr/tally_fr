@@ -69,8 +69,34 @@ def _build_bench() -> str:
         for table in ("regions", "customers", "orders"):
             cur.execute(f"GRANT SELECT ON {table} TO {READER}")
         conn.commit()
-    host = admin.dsn
-    return f"oracle://{READER}:{READER_PASSWORD}@{host}"
+    url = f"oracle://{READER}:{READER_PASSWORD}@{admin.dsn}"
+    _wait_until_readable(url)
+    return url
+
+
+def _wait_until_readable(url: str, seconds: float = 30.0) -> None:
+    """A READ ONLY transaction refuses tables whose definition is newer than its snapshot (ORA-01466) for a few
+    seconds after they are created. Real tables are not that new; the freshly built test schema is."""
+    import time
+
+    import oracledb
+
+    target = parse_oracle_url(url)
+    deadline = time.monotonic() + seconds
+    with oracledb.connect(user=target.user, password=target.password, dsn=target.dsn) as conn:
+        while True:
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("SET TRANSACTION READ ONLY")
+                    for table in ("regions", "customers", "orders"):
+                        cur.execute(f"SELECT COUNT(*) FROM {SCHEMA}.{table}")
+                conn.rollback()
+                return
+            except oracledb.DatabaseError as exc:
+                conn.rollback()
+                if "ORA-01466" not in str(exc) or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.5)
 
 
 @pytest.fixture(scope="module")

@@ -41,9 +41,11 @@ class AnswerCheck:
     ok: bool
     numbers: list[str] = field(default_factory=list)
     unsupported: list[str] = field(default_factory=list)
+    issues: list[str] = field(default_factory=list)
+    """What the answer claims that the result does not support (time grain, currency): see result_check."""
 
     def to_dict(self) -> dict[str, Any]:
-        return {"ok": self.ok, "numbers": self.numbers, "unsupported": self.unsupported}
+        return {"ok": self.ok, "numbers": self.numbers, "unsupported": self.unsupported, "issues": self.issues}
 
 
 def extract_numbers(text: str) -> list[FoundNumber]:
