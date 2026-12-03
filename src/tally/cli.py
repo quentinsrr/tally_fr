@@ -63,6 +63,40 @@ def seed(
     console.print(table)
 
 
+@app.command("llm-check")
+def llm_check(
+    provider: Annotated[str | None, typer.Option(help="Override TALLY_LLM_PROVIDER")] = None,
+    model: Annotated[str | None, typer.Option(help="Override TALLY_LLM_MODEL")] = None,
+) -> None:
+    """Check the configured model: server reachable, model installed (Ollama), one short SQL round trip timed."""
+    import time
+
+    from tally.llm.base import LLMError
+    from tally.llm.factory import build_chat_model
+    from tally.llm.ollama import OllamaModel
+
+    settings = _settings(llm_provider=provider, llm_model=model)
+    try:
+        llm = build_chat_model(settings)
+        if isinstance(llm, OllamaModel):
+            llm.check()
+            console.print(f"[green]ok[/green] {llm.label} is installed (num_ctx={llm.num_ctx})")
+        started = time.monotonic()
+        reply = llm.complete(
+            [
+                {"role": "system", "content": "Reply with one SQL query and nothing else."},
+                {"role": "user", "content": "Count the rows of the table orders."},
+            ],
+            max_tokens=64,
+        )
+    except LLMError as exc:
+        err.print(f"[red]failed:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]ok[/green] {reply.model} answered in {time.monotonic() - started:.1f} s: {reply.text!r}")
+    if settings.llm_answer_model:
+        console.print(f"answer step model: {settings.llm_answer_model}")
+
+
 @app.command("setup-reader")
 def setup_reader_command(
     tables: Annotated[str | None, typer.Option(help="Comma-separated tables to allow (default: all)")] = None,
@@ -129,6 +163,7 @@ def ask(
     question: Annotated[str, typer.Argument(help="A question in plain English")],
     conversation: Annotated[str | None, typer.Option(help="Continue this conversation id")] = None,
     provider: Annotated[
+        str | None,
     ] = None,
     model: Annotated[str | None, typer.Option(help="Model id")] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print the full result as JSON")] = False,
@@ -211,6 +246,7 @@ def _eval_services(settings: Settings, *, tag: str) -> Any:
 def eval_run(
     name: Annotated[str, typer.Option(help="Result file name in results/")] = "fake",
     provider: Annotated[
+        str | None,
     ] = None,
     model: Annotated[str | None, typer.Option(help="Model id")] = None,
     fallbacks: Annotated[str | None, typer.Option(help="Comma-separated OpenRouter fallback models")] = None,

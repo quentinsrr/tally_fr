@@ -11,6 +11,7 @@ from tally.llm.base import ChatModel, LLMError
 from tally.llm.budget import BudgetedModel, CallLedger, DiskCache, Throttle
 from tally.llm.fake import FakeModel
 from tally.llm.guards import ensure_free_models, ensure_paid_allowed
+from tally.llm.ollama import OllamaModel
 from tally.llm.openai_compat import OpenAICompatibleModel
 
 PlaybookLoader = Callable[[], Mapping[str, Mapping[str, Any]]]
@@ -34,6 +35,15 @@ def build_chat_model(
         ensure_paid_allowed(kind, name, allowed=settings.allow_paid_models)
     if kind == "fake":
         return FakeModel(playbook() if playbook else {})
+    if kind == "ollama":
+        return OllamaModel(
+            model=name,
+            base_url=settings.ollama_base_url,
+            num_ctx=settings.ollama_num_ctx,
+            keep_alive=settings.ollama_keep_alive,
+            timeout_seconds=settings.ollama_timeout_seconds,
+            think=settings.ollama_think,
+        )
             model=name,
             timeout_seconds=settings.llm_timeout_seconds,
         )

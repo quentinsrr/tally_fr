@@ -14,7 +14,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ClarifyPolicy = Literal["ask", "assume"]
 RetrievalMode = Literal["retrieval", "full"]
-EmbeddingProviderKind = Literal["off", "openrouter"]
+EmbeddingProviderKind = Literal["off", "openrouter", "ollama"]
 
 # Free OpenRouter models chosen from the smoke test before the real run (results/smoke.json).
 DEFAULT_FREE_MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
@@ -26,11 +26,17 @@ DEFAULT_QWEN_BASE_URL = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/com
 DEFAULT_QWEN_MODEL = "qwen3-coder-next"
 DEFAULT_MODELS: dict[str, str] = {
     "fake": "fake-demo",
+    "ollama": "qwen2.5-coder:14b",
     "openrouter": DEFAULT_FREE_MODEL,
     "qwen": DEFAULT_QWEN_MODEL,
     "openai": "gpt-5-mini",
     "openai_compatible": "",
     "gateway": "",
+}
+DEFAULT_EMBEDDING_MODELS: dict[str, str] = {
+    "off": "",
+    "openrouter": "liquid/lfm-2.5-embedding-350m:free",
+    "ollama": "qwen3-embedding:0.6b",
 }
 
 
@@ -94,13 +100,16 @@ class Settings(BaseSettings):
 
     # ---- schema retrieval embeddings (optional, cloud)
     embeddings: EmbeddingProviderKind = "off"
-    embedding_model: str = "liquid/lfm-2.5-embedding-350m:free"
+    embedding_model: str = ""
+    """Empty = the embedding provider's default (DEFAULT_EMBEDDING_MODELS)."""
     embedding_weight: float = 0.5
 
     # ---- LLM
     llm_provider: LLMProviderKind = "fake"
     llm_model: str = ""
     """Empty = the provider's default (DEFAULT_MODELS)."""
+    llm_answer_model: str = ""
+    """Model for the answer step (same provider). Empty = TALLY_LLM_MODEL; e.g. a smaller, faster local model."""
     llm_fallback_models: Annotated[list[str], NoDecode] = Field(default_factory=list)
     llm_base_url: str = ""
     """For openai_compatible (vLLM, LM Studio, any OpenAI-compatible gateway) and gateway (a metered one)."""
@@ -117,6 +126,16 @@ class Settings(BaseSettings):
     token for non-free models. Off by default, so the gateway provider is refused and nothing paid is called by
     accident. It does not relax the OpenRouter free-only guard (that is TALLY_REQUIRE_FREE_MODELS)."""
 
+    # ---- local models (Ollama, native API)
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    ollama_num_ctx: int = 16384
+    """Context window sent with every request; a prompt that does not fit is refused instead of silently truncated."""
+    ollama_keep_alive: str = "30m"
+    """How long Ollama keeps the model loaded after a request (avoids reloading 9 GB between questions)."""
+    ollama_timeout_seconds: float = 900.0
+    """Per request; a 14B model on CPU can need minutes for a long prompt."""
+    ollama_think: bool | None = None
+    """Sent as `think` to reasoning models (qwen3, deepseek-r1); unset = not sent (models without thinking)."""
     openrouter_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
     openrouter_base_url: str = Field(
         default="https://openrouter.ai/api/v1", validation_alias=AliasChoices("OPENROUTER_BASE_URL")
@@ -161,6 +180,10 @@ class Settings(BaseSettings):
     @property
     def resolved_llm_model(self) -> str:
         return self.llm_model or DEFAULT_MODELS[self.llm_provider]
+
+    @property
+    def resolved_embedding_model(self) -> str:
+        return self.embedding_model or DEFAULT_EMBEDDING_MODELS[self.embeddings]
 
     @property
     def effective_today(self) -> dt.date:

@@ -255,3 +255,12 @@ def test_an_all_null_result_is_treated_as_suspicious(agent_factory: Factory) -> 
     result = agent.run("What was net revenue in the UK?")
     assert [a.stage for a in result.attempts] == ["empty", "ok"] and result.rows[0][0] is not None
     assert "every value in the result is NULL" in model.prompts[1][-1]["content"]
+
+
+def test_answer_step_can_use_a_separate_model(agent_factory: Factory) -> None:
+    agent, sql_model = agent_factory([sql_reply(NET_BY_REGION)])
+    agent.answer_llm = ScriptedModel(["North America led net revenue."], label="scripted/answer")
+    result = agent.run("What was net revenue by region last calendar quarter?")
+    assert result.status == "answered" and result.answer_source == "model"
+    assert len(sql_model.prompts) == 1 and len(agent.answer_llm.prompts) == 1
+    assert result.served_models == ["scripted/test", "scripted/answer"]

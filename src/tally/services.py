@@ -109,6 +109,7 @@ def make_agent(
         validator=s.validator,
         executor=s.executor,
         llm=llm or s.llm,
+        answer_llm=None if llm else s.agent.answer_llm,
         store=store or s.store,
         config=config,
     )
@@ -117,10 +118,14 @@ def make_agent(
 def build_embedder(settings: Settings) -> EmbedFn | None:
     if settings.embeddings == "off":
         return None
+    if settings.embeddings == "ollama":
+        from tally.llm.ollama import OllamaEmbedder
+
+        return OllamaEmbedder(model=settings.resolved_embedding_model, base_url=settings.ollama_base_url)
     from tally.llm.embeddings import OpenRouterEmbedder
 
     return OpenRouterEmbedder(
-        model=settings.embedding_model,
+        model=settings.resolved_embedding_model,
         api_key=settings.openrouter_api_key,
         base_url=settings.openrouter_base_url,
         cache_dir=settings.llm_cache_dir,
@@ -193,6 +198,13 @@ def build_services(
         scoped_role=settings.scoped_reader_role,
     )
     model = llm or budgeted(build_chat_model(settings, playbook=playbook_loader(settings)), settings, tag=tag)
+    answer_model: ChatModel | None = None
+    if llm is None and settings.llm_answer_model and settings.llm_answer_model != settings.resolved_llm_model:
+        answer_model = budgeted(
+            build_chat_model(settings, model=settings.llm_answer_model, playbook=playbook_loader(settings)),
+            settings,
+            tag=f"{tag}:answer",
+        )
     if store is None:
         if memory_store:
             store = InMemoryStore()
@@ -211,6 +223,7 @@ def build_services(
         validator=validator,
         executor=executor,
         llm=model,
+        answer_llm=answer_model,
         store=store,
         config=agent_config(settings),
     )

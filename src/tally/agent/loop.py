@@ -147,12 +147,15 @@ class Agent:
         llm: ChatModel,
         store: Store,
         config: AgentConfig,
+        answer_llm: ChatModel | None = None,
     ) -> None:
         self.catalog = catalog
         self.retriever = retriever
         self.validator = validator
         self.executor = executor
         self.llm = llm
+        self.answer_llm = answer_llm
+        """Optional model for the answer step only (None = the SQL model)."""
         self.store = store
         self.config = config
         self.views = {name: view.sql for name, view in catalog.views.items()} if config.semantic_layer else {}
@@ -492,7 +495,9 @@ class Agent:
         answer = ""
         for attempt in range(self.config.answer_retries + 1):
             try:
-                answer = clean_answer(self._call(result, messages, self.config.answer_max_tokens))
+                answer = clean_answer(
+                    self._call(result, messages, self.config.answer_max_tokens, self.answer_llm or self.llm)
+                )
             except LLMError as exc:
                 answer, check = "", None
                 sink.step("answer", "The model could not write the answer", {"error": str(exc)[:200]})
@@ -538,11 +543,15 @@ class Agent:
         )
 
     # ---- helpers ----------------------------------------------------------------------------------------------
-    def _call(self, result: AgentResult, messages: list[Message], max_tokens: int) -> str:
+    def _call(
+        self, result: AgentResult, messages: list[Message], max_tokens: int, model: ChatModel | None = None
+    ) -> str:
         t0 = time.monotonic()
         result.llm_calls += 1
         try:
-            completion = self.llm.complete(messages, max_tokens=max_tokens, temperature=self.config.temperature)
+            completion = (model or self.llm).complete(
+                messages, max_tokens=max_tokens, temperature=self.config.temperature
+            )
         finally:
             result.llm_ms += (time.monotonic() - t0) * 1000
         if completion.model and completion.model not in result.served_models:
