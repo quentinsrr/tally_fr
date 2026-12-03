@@ -164,7 +164,12 @@ def sql_literals(sql: str) -> list[str]:
     return literals
 
 
-def format_number(value: Any, column: str = "") -> str:
+_SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
+_MONEY_WORDS = ("revenue", "amount", "price", "cost", "sales", "montant", "chiffre", "_ca", "budget", "margin")
+
+
+def format_number(value: Any, column: str = "", currency: str = "") -> str:
+    """`currency`: the semantic layer's ISO code. Without one, only columns named *_usd get a "$" (the demo)."""
     if value is None:
         return "no value"
     if isinstance(value, bool):
@@ -174,21 +179,29 @@ def format_number(value: Any, column: str = "") -> str:
         name = column.lower()
         if any(k in name for k in ("pct", "share", "rate", "ratio")) and abs(number) <= 5:
             return f"{number * 100:.1f}%"
-        prefix = "$" if name.endswith("_usd") or "revenue" in name or "usd" in name else ""
+        if currency:
+            code = currency.upper()
+            money = name.endswith(f"_{code.lower()}") or any(w in name for w in _MONEY_WORDS)
+            prefix = _SYMBOLS.get(code, f"{code} ") if money else ""
+        else:
+            prefix = "$" if name.endswith("_usd") or "revenue" in name or "usd" in name else ""
         if number.is_integer() and not prefix:
             return f"{int(number):,}"
         return f"{prefix}{number:,.2f}"
     return str(value)
 
 
-def template_answer(columns: Sequence[str], rows: Sequence[Sequence[Any]], row_count: int, truncated: bool) -> str:
+def template_answer(
+    columns: Sequence[str], rows: Sequence[Sequence[Any]], row_count: int, truncated: bool, currency: str = ""
+) -> str:
     """A plain answer built from the result only (used when the model's answer kept citing other numbers)."""
     if row_count == 0:
         return "No rows matched the question."
 
     def describe(row: Sequence[Any]) -> str:
         return ", ".join(
-            f"{col.replace('_', ' ')} {format_number(val, col)}" for col, val in zip(columns, row, strict=False)
+            f"{col.replace('_', ' ')} {format_number(val, col, currency)}"
+            for col, val in zip(columns, row, strict=False)
         )
 
     if row_count == 1:

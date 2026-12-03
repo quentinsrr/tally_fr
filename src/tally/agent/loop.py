@@ -542,7 +542,7 @@ class Agent:
             messages.append({"role": "user", "content": answer_correction_message(check.unsupported, check.issues)})
         if check is None or not check.ok:
             first_check = check
-            answer = template_answer(result.columns, rows, result.row_count, result.truncated)
+            answer = template_answer(result.columns, rows, result.row_count, result.truncated, self._currency())
             result.answer_source = "template"
             check = check_answer(
                 answer,

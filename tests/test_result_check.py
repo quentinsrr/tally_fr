@@ -81,3 +81,13 @@ def test_answer_currency() -> None:
     assert answer_issues("EU made 1 812 €.", columns, types, "EUR") == []
     assert answer_issues("EU made 1,812 euros.", columns, types, "EUR") == []
     assert answer_issues("EU made $1,812.", columns, types, "") == []  # no currency declared: not checked
+
+
+def test_template_answer_uses_the_declared_currency() -> None:
+    from tally.agent.answer_check import template_answer
+
+    columns, rows = ["region_code", "month", "revenue"], [["EU", 7, 575.0]]
+    eur = template_answer(columns, rows, 1, False, "EUR")
+    assert "€575.00" in eur and "$" not in eur
+    assert answer_issues(eur, columns, ["text", "integer", "numeric"], "EUR") == []
+    assert "$575.00" in template_answer(columns, rows, 1, False)  # no currency declared: the old behaviour
