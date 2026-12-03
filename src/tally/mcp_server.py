@@ -217,7 +217,7 @@ class TallyTools:
     # ---- the guard ----------------------------------------------------------------------------------------------
     def _check(self, svc: Services, sql: str) -> dict[str, Any]:
         views = {n: v.sql for n, v in svc.catalog.views.items()} if svc.settings.semantic_layer else {}
-        expansion = expand_views(sql, views)
+        expansion = expand_views(sql, views, svc.validator.dialect)
         validation = svc.validator.validate(expansion.sql)
         base: dict[str, Any] = {"views_expanded": expansion.views}
         if not validation.ok:

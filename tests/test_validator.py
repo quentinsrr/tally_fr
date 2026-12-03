@@ -248,3 +248,11 @@ def test_expansion_merges_with_existing_ctes_and_respects_shadowing() -> None:
     assert shadowed.views == []
     assert expand_views("not sql at all ((", VIEWS).views == []
     assert expand_views("SELECT 1; SELECT * FROM order_revenue", VIEWS).views == []
+
+
+def test_fetch_first_within_the_cap_is_kept() -> None:
+    validator = SQLValidator(schema=CATALOG.sqlglot_schema(), pii=CATALOG.pii, max_rows=100)
+    kept = validator.validate("SELECT name FROM products ORDER BY name FETCH FIRST 5 ROWS ONLY")
+    assert kept.ok and kept.limit_applied is None and "5" in kept.sql
+    capped = validator.validate("SELECT name FROM products FETCH FIRST 5000 ROWS ONLY")
+    assert capped.ok and capped.limit_applied == 100

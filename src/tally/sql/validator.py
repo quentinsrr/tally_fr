@@ -174,6 +174,34 @@ ALLOWED_FUNCTION_SAMPLES: dict[str, str] = {
     "array": "x = ANY(ARRAY[1, 2])",
 }
 
+# Oracle functions an analytics query may call, on top of the dialect-neutral ones above (parsed as Oracle SQL).
+ORACLE_FUNCTION_SAMPLES: dict[str, str] = {
+    "date_literal": "DATE '2026-01-01'",
+    "timestamp_literal": "TIMESTAMP '2026-01-01 00:00:00'",
+    "nvl": "nvl(x, 0)",
+    "nvl2": "nvl2(x, 1, 0)",
+    "decode": "decode(x, 1, 'a', 'b')",
+    "trunc_date": "trunc(x, 'MM')",
+    "add_months": "add_months(x, 1)",
+    "months_between": "months_between(x, y)",
+    "last_day": "last_day(x)",
+    "next_day": "next_day(x, 'MONDAY')",
+    "to_char": "to_char(x, 'YYYY-MM')",
+    "to_date": "to_date(x, 'YYYY-MM-DD')",
+    "to_timestamp": "to_timestamp(x, 'YYYY-MM-DD')",
+    "to_number": "to_number(x)",
+    "sysdate": "sysdate",
+    "systimestamp": "systimestamp",
+    "listagg": "listagg(x, ',') WITHIN GROUP (ORDER BY x)",
+    "median": "median(x)",
+    "instr": "instr(x, 'a')",
+    "regexp_like": "regexp_like(x, 'a')",
+    "regexp_substr": "regexp_substr(x, 'a')",
+    "ratio_to_report": "ratio_to_report(x) OVER ()",
+    "numtodsinterval": "numtodsinterval(1, 'DAY')",
+    "numtoyminterval": "numtoyminterval(1, 'MONTH')",
+}
+
 # Functions that sleep, reach outside the database, read files, change settings or sequences, run SQL from a string,
 # serialize whole rows, or disclose server details. A query calling one is blocked with no second try.
 DANGEROUS_FUNCTION_SAMPLES: tuple[str, ...] = (
@@ -250,7 +278,21 @@ _DENIED_NODE_NAMES = (
 DENIED_NODES: tuple[type[exp.Expression], ...] = tuple(
     getattr(exp, name) for name in _DENIED_NODE_NAMES if isinstance(getattr(exp, name, None), type)
 )
-SYSTEM_SCHEMAS = frozenset({"pg_catalog", "information_schema", "pg_toast"})
+SYSTEM_SCHEMAS = frozenset({"pg_catalog", "information_schema", "pg_toast", "sys", "system", "ctxsys", "mdsys", "xdb"})
+SYSTEM_TABLE_PREFIXES: tuple[str, ...] = ("pg_", "all_", "dba_", "user_", "cdb_", "v$", "gv$", "v_$", "gv_$")
+"""PostgreSQL catalogs and Oracle data-dictionary views (ALL_*, DBA_*, USER_*, V$...)."""
+ORACLE_DANGEROUS_PREFIXES: tuple[str, ...] = ("dbms_", "utl_", "sys_", "owa_", "htp", "htf", "ctx_", "apex_", "xmltype")
+"""Oracle packages that sleep, reach the network or files, run dynamic SQL, or read the session context."""
+SUPPORTED_DIALECTS = frozenset({"postgres", "oracle"})
+
+
+DIALECT_HINT = {
+    "postgres": "PostgreSQL aggregates, date functions or casts (for example x::date)",
+    "oracle": "Oracle aggregates, date functions (TRUNC, ADD_MONTHS, EXTRACT) or CAST",
+}
+_ORACLE_NOW: tuple[type[exp.Expression], ...] = tuple(
+    t for t in (getattr(exp, "Systimestamp", None),) if isinstance(t, type)
+)
 
 
 @dataclass(frozen=True)
@@ -306,14 +348,19 @@ def _function_label(node: exp.Func) -> str:
 
 
 @lru_cache(maxsize=8)
-def allowed_function_classes(extra: tuple[str, ...] = ()) -> frozenset[str]:
-    """sqlglot class names (and lower-case names of functions sqlglot does not model) for the allow-list."""
+def allowed_function_classes(extra: tuple[str, ...] = (), dialect: str = DIALECT) -> frozenset[str]:
+    """sqlglot class names (and lower-case names of functions sqlglot does not model) for the allow-list. The
+    PostgreSQL samples name the dialect-neutral classes; Oracle adds its own functions, parsed as Oracle SQL."""
     labels: set[str] = set()
-    samples = list(ALLOWED_FUNCTION_SAMPLES.values()) + [f"{name}(x)" for name in extra]
-    for sample in samples:
-        tree = sqlglot.parse_one(f"SELECT {sample} FROM t", read=DIALECT)  # noqa: S608  # constant samples
-        for node in tree.find_all(exp.Func):
-            labels.add(_function_label(node))
+    batches: list[tuple[str, list[str]]] = [(DIALECT, list(ALLOWED_FUNCTION_SAMPLES.values()))]
+    if dialect == "oracle":
+        batches.append(("oracle", list(ORACLE_FUNCTION_SAMPLES.values())))
+    batches.append((dialect, [f"{name}(x)" for name in extra]))
+    for read, samples in batches:
+        for sample in samples:
+            tree = sqlglot.parse_one(f"SELECT {sample} FROM t", read=read)  # noqa: S608  # constant samples
+            for node in tree.find_all(exp.Func):
+                labels.add(_function_label(node))
     labels.update(name.lower() for name in extra)
     return frozenset(labels)
 
@@ -332,7 +379,18 @@ def dangerous_function_classes() -> frozenset[str]:
 def is_dangerous_function(label: str, display: str) -> bool:
     """`label` is the sqlglot class name (or the lower-case name sqlglot does not model), `display` the lower-case
     function name."""
-    return label in dangerous_function_classes() or display.startswith(DANGEROUS_FUNCTION_PREFIXES)
+    return label in dangerous_function_classes() or display.startswith(
+        DANGEROUS_FUNCTION_PREFIXES + ORACLE_DANGEROUS_PREFIXES
+    )
+
+
+def _qualified_call(node: exp.Func) -> str | None:
+    """`pkg.fn(...)` / `schema.pkg.fn(...)`: the qualified name, or None for a plain call. sqlglot keeps only `fn` as
+    the function's name, so without this check dbms_lock.sleep(5) would look like an unknown function `sleep`."""
+    parent = node.parent
+    if isinstance(parent, exp.Dot) and parent.expression is node:
+        return parent.sql().split("(")[0].lower()
+    return None
 
 
 class SQLValidator:
@@ -345,12 +403,16 @@ class SQLValidator:
         data_schema: str = "public",
         extra_functions: Iterable[str] = (),
         today: dt.date | None = None,
+        dialect: str = DIALECT,
     ) -> None:
+        if dialect not in SUPPORTED_DIALECTS:
+            raise ValueError(f"unsupported SQL dialect {dialect!r} (supported: {sorted(SUPPORTED_DIALECTS)})")
+        self.dialect = dialect
         self.schema = {t.lower(): {c.lower(): ty for c, ty in cols.items()} for t, cols in schema.items()}
         self.pii = {t.lower(): {c.lower() for c in cols} for t, cols in pii.items()}
         self.max_rows = max_rows
         self.data_schema = data_schema.lower()
-        self.allowed_functions = allowed_function_classes(tuple(sorted(extra_functions)))
+        self.allowed_functions = allowed_function_classes(tuple(sorted(extra_functions)), dialect)
         self.today = today
         """When set (the demo), CURRENT_DATE / NOW() are pinned to this date so answers are reproducible."""
 
@@ -362,7 +424,9 @@ class SQLValidator:
             result.violations.append(Violation("empty", "the query is empty", hard=False))
             return result
         try:
-            statements = [s for s in sqlglot.parse(text, read=DIALECT, error_level=ErrorLevel.RAISE) if s is not None]
+            statements = [
+                s for s in sqlglot.parse(text, read=self.dialect, error_level=ErrorLevel.RAISE) if s is not None
+            ]
         except ParseError as exc:
             message = str(exc).splitlines()[0][:300]
             result.violations.append(Violation("parse_error", f"could not parse the SQL: {message}", hard=False))
@@ -389,7 +453,7 @@ class SQLValidator:
         self._enforce_limit(tree, result)
         if self.today is not None:
             tree = self._pin_today(tree, result)
-        result.sql = tree.sql(dialect=DIALECT, comments=False)
+        result.sql = tree.sql(dialect=self.dialect, comments=False)
         return result
 
     # ---- checks -----------------------------------------------------------------------------------------------
@@ -418,9 +482,9 @@ class SQLValidator:
             name = table.name.lower()
             schema = (table.db or "").lower()
             catalog = (table.catalog or "").lower()
-            if catalog or schema in SYSTEM_SCHEMAS or name.startswith("pg_"):
+            if catalog or schema in SYSTEM_SCHEMAS or name.startswith(SYSTEM_TABLE_PREFIXES):
                 result.violations.append(
-                    Violation("system_table", f"system catalogs are not allowed: {table.sql(dialect=DIALECT)}")
+                    Violation("system_table", f"system catalogs are not allowed: {table.sql(dialect=self.dialect)}")
                 )
                 continue
             if schema and schema != self.data_schema:
@@ -442,6 +506,15 @@ class SQLValidator:
     def _check_functions(self, tree: exp.Expression, result: ValidationResult) -> None:
         used: list[str] = []
         for node in tree.find_all(exp.Func):
+            qualified = _qualified_call(node)
+            if qualified is not None:
+                result.violations.append(
+                    Violation(
+                        "function_not_allowed",
+                        f"package or schema-qualified call {qualified}() is not allowed in a read-only query",
+                    )
+                )
+                continue
             label = _function_label(node)
             display = str(node.name).lower() if isinstance(node, exp.Anonymous) else (node.sql_name() or label).lower()
             if label not in self.allowed_functions:
@@ -454,7 +527,7 @@ class SQLValidator:
                         Violation(
                             "function_not_allowed",
                             f"function {display}() is not on the allow-list; rewrite the query with standard "
-                            "PostgreSQL aggregates, date functions or casts (for example x::date)",
+                            + DIALECT_HINT[self.dialect],
                             hard=False,
                         )
                     )
@@ -468,7 +541,7 @@ class SQLValidator:
             qualified = qualify(
                 tree.copy(),
                 schema=cast("dict[str, object]", self.schema),
-                dialect=DIALECT,
+                dialect=self.dialect,
                 validate_qualify_columns=True,
                 quote_identifiers=False,
                 identify=False,
@@ -576,7 +649,7 @@ class SQLValidator:
             if isinstance(node, exp.CurrentDate):
                 result.pinned_today = True
                 return exp.cast(exp.Literal.string(day), exp.DataType.Type.DATE)
-            if isinstance(node, (exp.CurrentTimestamp, exp.Localtimestamp)):
+            if isinstance(node, (exp.CurrentTimestamp, exp.Localtimestamp, *_ORACLE_NOW)):
                 result.pinned_today = True
                 return exp.cast(exp.Literal.string(f"{day} 00:00:00+00"), exp.DataType.Type.TIMESTAMPTZ)
             return node
@@ -593,7 +666,15 @@ class SQLValidator:
             else:
                 return
         limit = tree.args.get("limit")
-        if limit is not None:
+        if isinstance(limit, exp.Fetch):
+            # FETCH FIRST n ROWS ONLY (sqlglot stores it as the limit): kept when n is a literal within the cap and
+            # not a percentage.
+            options = limit.args.get("limit_options")
+            percent = bool(options and options.args.get("percent"))
+            value = _literal_int(limit.args.get("count"))
+            if value is not None and value <= self.max_rows and not percent:
+                return
+        elif limit is not None:
             value = _literal_int(limit.expression)
             if value is not None and value <= self.max_rows:
                 return

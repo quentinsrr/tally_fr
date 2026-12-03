@@ -152,7 +152,7 @@ def validate(sql: Annotated[str, typer.Argument(help="SQL to check (nothing is e
 
     services = build_services(_settings(), memory_store=True, seed_demo=False)
     views = {name: view.sql for name, view in services.catalog.views.items()}
-    result = services.validator.validate(expand_views(sql, views).sql)
+    result = services.validator.validate(expand_views(sql, views, services.validator.dialect).sql)
     console.print_json(json.dumps(result.to_dict()))
     raise typer.Exit(0 if result.ok else 1)
 

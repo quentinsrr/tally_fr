@@ -7,6 +7,7 @@ from typing import Any
 
 from tally.agent.loop import Agent, AgentConfig
 from tally.agent.store import InMemoryStore, PostgresStore, SavedQuestion, Store
+from tally.backends.oracle import OracleDatabase, OracleExecutor, introspect_oracle
 from tally.config import Settings
 from tally.db import Database
 from tally.eval.benchmark import build_playbook, load_benchmark
@@ -18,7 +19,7 @@ from tally.schema.catalog import Catalog, introspect, view_column_types, view_sa
 from tally.schema.retrieval import EmbedFn, SchemaRetriever
 from tally.schema.semantic import EMPTY_LAYER, SemanticLayer, load_semantic_layer
 from tally.security import region_scope_enabled
-from tally.sql.executor import ReadOnlyExecutor
+from tally.sql.executor import Executor, ReadOnlyExecutor
 from tally.sql.validator import SQLValidator
 
 log = get_logger(__name__)
@@ -27,12 +28,12 @@ log = get_logger(__name__)
 @dataclass
 class Services:
     settings: Settings
-    db: Database
+    db: Database | OracleDatabase
     layer: SemanticLayer
     catalog: Catalog
     retriever: SchemaRetriever
     validator: SQLValidator
-    executor: ReadOnlyExecutor
+    executor: Executor
     llm: ChatModel
     store: Store
     agent: Agent
@@ -144,6 +145,30 @@ def build_services(
     memory_store: bool = False,
     tag: str = "app",
 ) -> Services:
+    db: Database | OracleDatabase
+    if settings.db_dialect == "oracle":
+        db, layer, catalog, executor = _oracle_backend(settings)
+    else:
+        db, layer, catalog, executor = _postgres_backend(settings, seed_demo)
+    return _assemble(settings, db, layer, catalog, executor, llm=llm, store=store, memory_store=memory_store, tag=tag)
+
+
+def _oracle_backend(settings: Settings) -> tuple[OracleDatabase, SemanticLayer, Catalog, Executor]:
+    if settings.region_scope != "*":
+        raise RuntimeError("TALLY_REGION_SCOPE (row-level security) is only implemented for PostgreSQL")
+    if not settings.reader_database_url:
+        raise RuntimeError("TALLY_DB_DIALECT=oracle needs TALLY_READER_DATABASE_URL=oracle://user:pw@host:1521/SERVICE")
+    layer = load_layer(settings)
+    db = OracleDatabase(settings.reader_database_url, schema=settings.data_schema, timezone=layer.reporting.timezone)
+    with db.reader() as conn:
+        catalog = introspect_oracle(conn, schema=settings.data_schema, layer=layer)
+    if not catalog.tables:
+        log.warning("oracle.no_tables", schema=settings.data_schema, hint="check TALLY_DATA_SCHEMA and the grants")
+    executor = OracleExecutor(db, statement_timeout_ms=settings.statement_timeout_ms, max_rows=settings.max_rows)
+    return db, layer, catalog, executor
+
+
+def _postgres_backend(settings: Settings, seed_demo: bool | None) -> tuple[Database, SemanticLayer, Catalog, Executor]:
     db = Database(settings.database_url, settings.resolved_reader_url)
     if seed_demo if seed_demo is not None else settings.seed_demo:
         from tally.demo.seed import is_seeded, seed  # the demo is optional: never imported for a real database
@@ -171,6 +196,30 @@ def build_services(
                 )
     layer = load_layer(settings)
     catalog = build_catalog(db, settings, layer)
+    executor = ReadOnlyExecutor(
+        db,
+        statement_timeout_ms=settings.statement_timeout_ms,
+        max_rows=settings.max_rows,
+        region_scope=settings.region_scope,
+        data_schema=settings.data_schema,
+        timezone=layer.reporting.timezone,
+        scoped_role=settings.scoped_reader_role,
+    )
+    return db, layer, catalog, executor
+
+
+def _assemble(
+    settings: Settings,
+    db: Database | OracleDatabase,
+    layer: SemanticLayer,
+    catalog: Catalog,
+    executor: Executor,
+    *,
+    llm: ChatModel | None,
+    store: Store | None,
+    memory_store: bool,
+    tag: str,
+) -> Services:
     if not settings.semantic_layer:
         catalog = catalog.without_semantic_layer()
     retriever = SchemaRetriever(
@@ -187,15 +236,7 @@ def build_services(
         data_schema=settings.data_schema,
         extra_functions=layer.functions.allow,
         today=settings.today,
-    )
-    executor = ReadOnlyExecutor(
-        db,
-        statement_timeout_ms=settings.statement_timeout_ms,
-        max_rows=settings.max_rows,
-        region_scope=settings.region_scope,
-        data_schema=settings.data_schema,
-        timezone=layer.reporting.timezone,
-        scoped_role=settings.scoped_reader_role,
+        dialect=settings.db_dialect,
     )
     model = llm or budgeted(build_chat_model(settings, playbook=playbook_loader(settings)), settings, tag=tag)
     answer_model: ChatModel | None = None
@@ -206,7 +247,8 @@ def build_services(
             tag=f"{tag}:answer",
         )
     if store is None:
-        if memory_store:
+        if memory_store or isinstance(db, OracleDatabase):
+            # Tally never writes to the target Oracle database: history and audit stay in memory there.
             store = InMemoryStore()
         else:
             pg_store = PostgresStore(db, settings.app_schema)

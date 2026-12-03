@@ -1,0 +1,34 @@
+# Semantic layer for the small Oracle test schema built by tests/test_oracle.py.
+version: 1
+company: Oracle test shop
+dialect: oracle
+reporting:
+  timezone: UTC
+  currency: EUR
+rules:
+  - Revenue counts only orders with status PAID.
+synonyms:
+  revenue: [sales, turnover, chiffre d'affaires]
+tables:
+  customers:
+    columns:
+      email: {description: Customer e-mail, pii: true}
+  orders:
+    description: One row per order.
+semantic_views:
+  paid_orders:
+    description: Paid orders with their region code.
+    columns:
+      order_id: Order id
+      region_code: Region code
+      ordered_at: Order date
+      amount: Amount in EUR
+    sql: |
+      SELECT o.id AS order_id, r.code AS region_code, o.ordered_at, o.amount
+      FROM orders o JOIN customers c ON c.id = o.customer_id JOIN regions r ON r.id = c.region_id
+      WHERE o.status = 'PAID'
+metrics:
+  revenue:
+    description: Sum of paid order amounts.
+    view: paid_orders
+    sql: SUM(amount)

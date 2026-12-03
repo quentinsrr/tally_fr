@@ -194,7 +194,7 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
     def validate(body: ValidateRequest, svc: Svc) -> dict[str, Any]:
         """Static validation only: nothing is executed."""
         views = {n: v.sql for n, v in svc.catalog.views.items()} if svc.settings.semantic_layer else {}
-        expansion = expand_views(body.sql, views)
+        expansion = expand_views(body.sql, views, svc.validator.dialect)
         result = svc.validator.validate(expansion.sql)
         return {**result.to_dict(), "views_expanded": expansion.views}
 

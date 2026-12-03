@@ -1,0 +1,289 @@
+"""Oracle backend. Validator tests run everywhere; the others need an Oracle database:
+
+    TEST_ORACLE_ADMIN_URL=oracle://SYSTEM:password@127.0.0.1:1521/FREEPDB1
+
+The fixture (re)creates its own schema TALLY_TEST and a reader account TALLY_TEST_READER that holds CREATE SESSION
+and SELECT on those tables only; nothing else in the database is touched.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from tally.backends.oracle import OracleDatabase, OracleExecutor, introspect_oracle, parse_oracle_url
+from tally.config import Settings
+from tally.schema.catalog import Catalog
+from tally.schema.semantic import load_semantic_layer
+from tally.sql.executor import QueryError
+from tally.sql.expand import expand_views
+from tally.sql.validator import SQLValidator
+
+LAYER = load_semantic_layer(Path(__file__).parent / "fixtures" / "oracle_layer.yaml")
+ADMIN_URL = os.environ.get("TEST_ORACLE_ADMIN_URL", "")
+SCHEMA = "TALLY_TEST"
+READER, READER_PASSWORD = "TALLY_TEST_READER", "TallyReader_1"
+needs_oracle = pytest.mark.skipif(not ADMIN_URL, reason="needs Oracle (TEST_ORACLE_ADMIN_URL)")
+
+SCHEMA_SQL = [
+    "CREATE TABLE regions (id NUMBER(4) PRIMARY KEY, code VARCHAR2(8) NOT NULL, name VARCHAR2(60) NOT NULL)",
+    "COMMENT ON TABLE regions IS 'Sales regions'",
+    """CREATE TABLE customers (id NUMBER(10) PRIMARY KEY, name VARCHAR2(80) NOT NULL, email VARCHAR2(120),
+       region_id NUMBER(4) NOT NULL REFERENCES regions(id), created_at DATE NOT NULL)""",
+    "COMMENT ON COLUMN customers.created_at IS 'Sign-up date'",
+    """CREATE TABLE orders (id NUMBER(10) PRIMARY KEY, customer_id NUMBER(10) NOT NULL REFERENCES customers(id),
+       ordered_at DATE NOT NULL, status VARCHAR2(12) NOT NULL, amount NUMBER(10, 2) NOT NULL)""",
+]
+
+
+def _build_bench() -> str:
+    import oracledb
+
+    admin = parse_oracle_url(ADMIN_URL)
+    with oracledb.connect(user=admin.user, password=admin.password, dsn=admin.dsn) as conn, conn.cursor() as cur:
+        for user in (READER, SCHEMA):
+            cur.execute("SELECT COUNT(*) FROM all_users WHERE username = :u", u=user)
+            if cur.fetchone()[0]:
+                cur.execute(f"DROP USER {user} CASCADE")
+        cur.execute(f"CREATE USER {SCHEMA} NO AUTHENTICATION QUOTA UNLIMITED ON users")
+        cur.execute(f'CREATE USER {READER} IDENTIFIED BY "{READER_PASSWORD}"')
+        cur.execute(f"GRANT CREATE SESSION TO {READER}")
+        cur.execute(f"ALTER SESSION SET CURRENT_SCHEMA = {SCHEMA}")
+        for statement in SCHEMA_SQL:
+            cur.execute(statement)
+        cur.executemany("INSERT INTO regions VALUES (:1, :2, :3)", [(1, "EU", "Europe"), (2, "NA", "North America")])
+        customers = [
+            (i, f"Customer {i}", f"c{i}@example.com", 1 + i % 2, dt.datetime(2025, 1, i)) for i in range(1, 21)
+        ]
+        cur.executemany("INSERT INTO customers VALUES (:1, :2, :3, :4, :5)", customers)
+        statuses = ["PAID", "PAID", "PAID", "CANCELLED"]
+        orders = [
+            (i, 1 + i % 20, dt.datetime(2026, 1 + i % 9, 1 + i % 28, 14, 30), statuses[i % 4], 10.0 + i)
+            for i in range(1, 201)
+        ]
+        cur.executemany("INSERT INTO orders VALUES (:1, :2, :3, :4, :5)", orders)
+        for table in ("regions", "customers", "orders"):
+            cur.execute(f"GRANT SELECT ON {table} TO {READER}")
+        conn.commit()
+    host = admin.dsn
+    return f"oracle://{READER}:{READER_PASSWORD}@{host}"
+
+
+@pytest.fixture(scope="module")
+def reader_url() -> str:
+    return _build_bench()
+
+
+@pytest.fixture(scope="module")
+def db(reader_url: str) -> Iterator[OracleDatabase]:
+    database = OracleDatabase(reader_url, schema=SCHEMA)
+    yield database
+    database.close()
+
+
+@pytest.fixture(scope="module")
+def catalog(db: OracleDatabase) -> Catalog:
+    with db.reader() as conn:
+        return introspect_oracle(conn, schema=SCHEMA, layer=LAYER)
+
+
+def oracle_validator(catalog: Catalog | None = None, **kwargs: object) -> SQLValidator:
+    schema = (
+        catalog.sqlglot_schema()
+        if catalog
+        else {
+            "orders": {"id": "int", "customer_id": "int", "ordered_at": "date", "status": "text", "amount": "numeric"},
+            "customers": {"id": "int", "name": "text", "email": "text", "region_id": "int", "created_at": "date"},
+            "regions": {"id": "int", "code": "text", "name": "text"},
+        }
+    )
+    return SQLValidator(
+        schema=schema,
+        pii={"customers": {"email"}},
+        max_rows=100,
+        data_schema=SCHEMA,
+        dialect="oracle",
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+# ---- validator, no database -----------------------------------------------------------------------------------------
+def test_url_parsing() -> None:
+    target = parse_oracle_url("oracle://me:p%40ss@db.local:1522/SVC")
+    assert (target.user, target.password, target.dsn) == ("me", "p@ss", "db.local:1522/SVC")
+    assert parse_oracle_url("oracle://me:x@h/SVC").dsn == "h:1521/SVC"
+    with pytest.raises(ValueError):
+        parse_oracle_url("postgresql://me:x@h/db")
+
+
+def test_oracle_functions_are_allowed_and_limit_becomes_fetch_first() -> None:
+    result = oracle_validator().validate(
+        "SELECT TRUNC(ordered_at, 'MM') AS month, NVL(SUM(amount), 0) AS total, "
+        "LISTAGG(status, ',') WITHIN GROUP (ORDER BY status) AS statuses "
+        "FROM orders WHERE ordered_at >= ADD_MONTHS(DATE '2026-09-01', -3) GROUP BY TRUNC(ordered_at, 'MM')"
+    )
+    assert result.ok, result.violations
+    assert result.sql.endswith("FETCH FIRST 100 ROWS ONLY") and "LIMIT" not in result.sql
+    small = oracle_validator().validate("SELECT id FROM orders ORDER BY amount DESC FETCH FIRST 5 ROWS ONLY")
+    assert small.ok and small.sql.endswith("FETCH FIRST 5 ROWS ONLY")
+
+
+def test_upper_case_identifiers_match_the_lower_case_catalog() -> None:
+    assert oracle_validator().validate("SELECT ID, STATUS FROM ORDERS O WHERE O.AMOUNT > 10").ok
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT dbms_lock.sleep(5) FROM orders",
+        "SELECT sys.dbms_pipe.receive_message('x', 1) FROM orders",
+        "SELECT utl_http.request('http://example.com') FROM orders",
+        "SELECT sys_context('USERENV', 'SESSION_USER') FROM orders",
+        "SELECT username FROM all_users",
+        "SELECT * FROM v$session",
+        "SELECT name FROM sys.user$",
+        "SELECT email FROM customers",
+        "DELETE FROM orders",
+        "SELECT id FROM orders; DROP TABLE orders",
+    ],
+)
+def test_dangerous_oracle_queries_are_blocked_without_retry(sql: str) -> None:
+    result = oracle_validator().validate(sql)
+    assert not result.ok and result.hard, (sql, result.violations)
+
+
+def test_unknown_function_gets_a_retry_with_an_oracle_hint() -> None:
+    result = oracle_validator().validate("SELECT some_udf(amount) FROM orders")
+    assert not result.ok and not result.hard
+    assert "Oracle" in result.violations[0].message
+
+
+def test_sysdate_is_pinned_when_today_is_set() -> None:
+    result = oracle_validator(today=dt.date(2026, 10, 1)).validate(
+        "SELECT COUNT(*) AS n FROM orders WHERE ordered_at < SYSDATE"
+    )
+    assert result.ok and result.pinned_today and "SYSDATE" not in result.sql.upper()
+
+
+def test_semantic_views_expand_in_oracle_syntax() -> None:
+    views = {n: v.sql for n, v in LAYER.semantic_views.items()}
+    expansion = expand_views(
+        "SELECT region_code, SUM(amount) AS revenue FROM paid_orders GROUP BY region_code", views, "oracle"
+    )
+    assert expansion.views == ["paid_orders"]
+    assert oracle_validator().validate(expansion.sql).ok
+
+
+def test_dialect_setting() -> None:
+    assert Settings(_env_file=None).db_dialect == "postgres"
+    assert Settings(_env_file=None, db_dialect="oracle").db_dialect == "oracle"
+    with pytest.raises(ValueError):
+        SQLValidator(schema={}, pii={}, dialect="mysql")
+
+
+# ---- against Oracle ----------------------------------------------------------------------------------------------
+@needs_oracle
+def test_introspection_reads_tables_keys_comments_and_layer(catalog: Catalog) -> None:
+    assert set(catalog.tables) == {"regions", "customers", "orders"}
+    orders = catalog.tables["orders"]
+    assert orders.row_count == 200 and orders.description == "One row per order."
+    assert orders.column("customer_id").references == "customers.id"  # type: ignore[union-attr]
+    assert orders.column("id").primary_key  # type: ignore[union-attr]
+    assert orders.column("amount").type == "numeric"  # type: ignore[union-attr]
+    assert sorted(orders.column("status").samples) == ["CANCELLED", "PAID"]  # type: ignore[union-attr]
+    customers = catalog.tables["customers"]
+    assert customers.column("email").pii and not customers.column("email").samples  # type: ignore[union-attr]
+    assert customers.column("created_at").description == "Sign-up date"  # type: ignore[union-attr]
+    assert catalog.tables["regions"].description == "Sales regions"
+    view = catalog.views["paid_orders"]
+    assert [c.name for c in view.columns] == ["order_id", "region_code", "ordered_at", "amount"]
+    assert sorted(view.column("region_code").samples) == ["EU", "NA"]  # type: ignore[union-attr]
+
+
+@needs_oracle
+def test_validated_query_runs_read_only(db: OracleDatabase, catalog: Catalog) -> None:
+    executor = OracleExecutor(db, max_rows=100)
+    views = {n: v.sql for n, v in catalog.views.items()}
+    expansion = expand_views(
+        "SELECT region_code, ROUND(SUM(amount), 2) AS revenue FROM paid_orders "
+        "WHERE ordered_at >= DATE '2026-01-01' GROUP BY region_code ORDER BY region_code",
+        views,
+        "oracle",
+    )
+    validation = oracle_validator(catalog).validate(expansion.sql)
+    assert validation.ok, validation.violations
+    cost = executor.explain(validation.sql)
+    assert cost.total_cost > 0 and cost.plan_rows > 0
+    result = executor.execute(validation.sql)
+    assert result.columns[0].name == "region_code" and [r[0] for r in result.rows] == ["EU", "NA"]
+    total = sum(float(r[1]) for r in result.rows)
+    expected = sum(10.0 + i for i in range(1, 201) if i % 4 != 3)
+    assert total == pytest.approx(expected)
+
+
+@needs_oracle
+def test_session_settings_make_date_literals_iso(db: OracleDatabase) -> None:
+    result = OracleExecutor(db).execute("SELECT COUNT(*) FROM orders WHERE ordered_at >= '2026-09-01'")
+    assert result.rows[0][0] > 0
+
+
+@needs_oracle
+def test_writes_fail_even_if_the_validator_were_bypassed(db: OracleDatabase) -> None:
+    executor = OracleExecutor(db)
+    for statement in ("DELETE FROM orders", "UPDATE orders SET amount = 0", "INSERT INTO regions VALUES (9, 'X', 'X')"):
+        with pytest.raises(QueryError) as info:
+            executor.execute(statement)
+        assert info.value.permission, info.value
+    assert executor.execute("SELECT COUNT(*) FROM orders").rows[0][0] == 200
+
+
+@needs_oracle
+def test_cross_join_is_flagged_by_the_cost_estimate_and_timeout(db: OracleDatabase) -> None:
+    executor = OracleExecutor(db, statement_timeout_ms=300)
+    cross = "SELECT COUNT(*) FROM orders a, orders b, orders c, orders d, orders e"
+    assert executor.explain(cross).plan_rows >= 200**4
+    with pytest.raises(QueryError) as info:
+        executor.execute(cross)
+    assert info.value.timeout
+    assert executor.execute("SELECT COUNT(*) FROM regions").rows[0][0] == 2  # the pooled session still works
+
+
+@needs_oracle
+def test_agent_end_to_end_on_oracle(reader_url: str, tmp_path: Path) -> None:
+    from tally.services import build_services
+    from tests.conftest import ScriptedModel, sql_reply
+
+    layer_file = tmp_path / "layer.yaml"
+    layer_file.write_text((Path(__file__).parent / "fixtures" / "oracle_layer.yaml").read_text())
+    settings = Settings(
+        _env_file=None,
+        db_dialect="oracle",
+        reader_database_url=reader_url,
+        data_schema=SCHEMA,
+        semantic_layer_file=layer_file,
+        llm_provider="fake",
+        llm_ledger=None,
+        today=dt.date(2026, 10, 1),
+    )
+    model = ScriptedModel(
+        [
+            sql_reply(
+                "SELECT region_code, ROUND(SUM(amount), 2) AS revenue FROM paid_orders GROUP BY region_code "
+                "ORDER BY revenue DESC FETCH FIRST 1 ROWS ONLY"
+            ),
+            lambda messages: "The top region is listed with its revenue.",
+        ]
+    )
+    services = build_services(settings, llm=model)
+    try:
+        result = services.agent.run("Which region has the most revenue?")
+        assert result.status == "answered", (result.error, result.blocked)
+        assert result.row_count == 1 and result.columns == ["region_code", "revenue"]
+        assert "Oracle" in model.prompts[0][0]["content"] and "PostgreSQL" not in model.prompts[0][0]["content"]
+        assert result.sql.endswith("FETCH FIRST 1 ROWS ONLY")
+    finally:
+        services.close()

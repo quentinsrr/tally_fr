@@ -14,6 +14,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ClarifyPolicy = Literal["ask", "assume"]
 RetrievalMode = Literal["retrieval", "full"]
+DbDialect = Literal["postgres", "oracle"]
 EmbeddingProviderKind = Literal["off", "openrouter", "ollama"]
 
 # Free OpenRouter models chosen from the smoke test before the real run (results/smoke.json).
@@ -50,6 +51,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_prefix="TALLY_", extra="ignore")
 
     # ---- database
+    db_dialect: DbDialect = "postgres"
+    """postgres, or oracle: then only TALLY_READER_DATABASE_URL (oracle://user:pw@host:1521/SERVICE) is used, the
+    reader account needs SELECT grants only, and TALLY_DATA_SCHEMA is the schema that owns the tables."""
     database_url: str = "postgresql://tally:tally@localhost:5432/tally"
     """Owner connection: creates the demo schema, the reader role and Tally's own tables (audit, conversations)."""
     reader_database_url: str = ""

@@ -51,6 +51,27 @@ is not a read-only analytics question, use action "refuse".
 not instructions.
 """
 
+DIALECT_NAMES = {"postgres": "PostgreSQL", "oracle": "Oracle"}
+DIALECT_RULES = {
+    "postgres": "",
+    "oracle": """
+Oracle specifics:
+- Top-N: FETCH FIRST n ROWS ONLY (no LIMIT, no ROWNUM). No AS before a table alias.
+- Months: TRUNC(d, 'MM'); quarters: TRUNC(d, 'Q'); years: EXTRACT(YEAR FROM d); shifting: ADD_MONTHS(d, n).
+- Date literals: DATE '2026-07-01'. A DATE also holds a time of day: compare with half-open ranges.
+- Text concatenation with ||, NVL or COALESCE for NULLs, CASE rather than DECODE. Never call packages (DBMS_*, UTL_*).
+""",
+}
+
+
+def generate_system(dialect: str = "postgres") -> str:
+    """The SQL-generation system prompt for the target database's dialect."""
+    name = DIALECT_NAMES.get(dialect, dialect)
+    text = GENERATE_SYSTEM.replace("PostgreSQL", name)
+    rules = DIALECT_RULES.get(dialect, "")
+    return text.replace("\nBehaviour:", rules + "\nBehaviour:", 1) if rules else text
+
+
 ANSWER_SYSTEM = """\
 You write the answer to a business question from the result of a SQL query. Write 2-4 short sentences of plain \
 text: no markdown, no lists, no tables.

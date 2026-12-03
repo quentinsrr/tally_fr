@@ -24,7 +24,6 @@ from tally.agent.clarify import (
 from tally.agent.prompts import (
     ANSWER_SYSTEM,
     EMPTY_RESULT_FEEDBACK,
-    GENERATE_SYSTEM,
     NULL_RESULT_FEEDBACK,
     ModelPlan,
     ReplyParseError,
@@ -33,6 +32,7 @@ from tally.agent.prompts import (
     answer_user_message,
     clean_answer,
     correction_message,
+    generate_system,
     generation_user_message,
     parse_plan,
 )
@@ -263,7 +263,7 @@ class Agent:
             for t in answered[-cfg.history_turns :]
         ]
         messages: list[Message] = [
-            {"role": "system", "content": GENERATE_SYSTEM},
+            {"role": "system", "content": generate_system(self.validator.dialect)},
             {
                 "role": "user",
                 "content": generation_user_message(
@@ -364,7 +364,7 @@ class Agent:
         """A QueryResult on success, (feedback, was_empty) to retry, or None when the request is blocked."""
         cfg = self.config
         t0 = time.monotonic()
-        expansion = expand_views(plan.sql, self.views)
+        expansion = expand_views(plan.sql, self.views, self.validator.dialect)
         result.views = expansion.views
         result.expanded_sql = expansion.sql
         validation = self.validator.validate(expansion.sql)

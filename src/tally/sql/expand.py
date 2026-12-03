@@ -27,12 +27,12 @@ class Expansion:
         return bool(self.views)
 
 
-def expand_views(sql: str, views: Mapping[str, str]) -> Expansion:
+def expand_views(sql: str, views: Mapping[str, str], dialect: str = DIALECT) -> Expansion:
     """`views` maps a view name to its SELECT. Unparseable SQL is returned unchanged (the validator reports it)."""
     if not views:
         return Expansion(sql)
     try:
-        statements = sqlglot.parse(sql, read=DIALECT)
+        statements = sqlglot.parse(sql, read=dialect)
     except Exception:
         return Expansion(sql)
     if len(statements) != 1 or not isinstance(statements[0], exp.Query):
@@ -48,7 +48,7 @@ def expand_views(sql: str, views: Mapping[str, str]) -> Expansion:
     if not used:
         return Expansion(sql)
     ctes = [
-        exp.CTE(this=sqlglot.parse_one(lowered[name], read=DIALECT), alias=exp.TableAlias(this=exp.to_identifier(name)))
+        exp.CTE(this=sqlglot.parse_one(lowered[name], read=dialect), alias=exp.TableAlias(this=exp.to_identifier(name)))
         for name in used
     ]
     existing = tree.args.get("with_")
@@ -56,4 +56,4 @@ def expand_views(sql: str, views: Mapping[str, str]) -> Expansion:
         existing.set("expressions", [*ctes, *existing.expressions])
     else:
         tree.set("with_", exp.With(expressions=ctes))
-    return Expansion(tree.sql(dialect=DIALECT), used)
+    return Expansion(tree.sql(dialect=dialect), used)
