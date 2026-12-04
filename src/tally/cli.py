@@ -154,6 +154,74 @@ def trace(
                 console.print(message["content"], markup=False)
 
 
+@app.command("init-semantic")
+def init_semantic(
+    output: Annotated[Path, typer.Option(help="Where to write the YAML")] = Path("configs/semantic_layer.yaml"),
+    force: Annotated[bool, typer.Option(help="Overwrite an existing file")] = False,
+) -> None:
+    """Write a first, commented semantic layer from the live schema (tables, columns, comments, keys, likely
+    personal data) for you to complete. Nothing is sent to a model."""
+    from tally.schema.skeleton import skeleton_yaml
+    from tally.services import introspect_schema
+
+    if output.exists() and not force:
+        err.print(f"{output} exists; pass --force to overwrite it")
+        raise typer.Exit(1)
+    settings = _settings()
+    catalog = introspect_schema(settings)
+    if not catalog.tables:
+        err.print(f"no table visible in schema {settings.data_schema!r}: check TALLY_DATA_SCHEMA and the grants")
+        raise typer.Exit(1)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        skeleton_yaml(catalog, schema=settings.data_schema, dialect=settings.db_dialect), encoding="utf-8"
+    )
+    pii = sum("pii: true" in line for line in output.read_text(encoding="utf-8").splitlines())
+    console.print(f"[green]wrote[/green] {output}: {len(catalog.tables)} tables, {pii} columns marked as personal data")
+    console.print("next: complete it (docs/couche-semantique.md), then `tally validate-layer`")
+
+
+@app.command("validate-layer")
+def validate_layer(
+    path: Annotated[Path | None, typer.Argument(help="Default: TALLY_SEMANTIC_LAYER_FILE")] = None,
+    offline: Annotated[bool, typer.Option(help="Only check the YAML itself, not against the database")] = False,
+) -> None:
+    """Load the semantic layer (unknown keys, bad regexes, dangling references fail), then check it against the
+    database: every table, column and join exists, and every semantic view runs."""
+    from pydantic import ValidationError
+
+    from tally.schema.semantic import load_semantic_layer
+    from tally.services import introspect_schema, layer_problems
+
+    settings = _settings()
+    path = path or settings.semantic_layer_file
+    try:
+        layer = load_semantic_layer(path)
+    except (ValidationError, ValueError, OSError) as exc:
+        err.print(f"[red]{path} does not load:[/red]\n{exc}")
+        raise typer.Exit(1) from exc
+    console.print(
+        f"[green]ok[/green] {path}: {len(layer.tables)} tables described, {len(layer.semantic_views)} views, "
+        f"{len(layer.metrics)} metrics, {len(layer.ambiguities)} ambiguities, {len(layer.rules)} rules"
+    )
+    if offline:
+        return
+    try:
+        catalog = introspect_schema(settings, layer)  # runs each semantic view once (zero rows)
+    except Exception as exc:
+        err.print(f"[red]against the database:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    problems = layer_problems(catalog, layer)
+    for problem in problems:
+        err.print(f"[red]x[/red] {problem}")
+    undocumented = [t for t in catalog.tables.values() if not t.description]
+    if undocumented:
+        console.print(f"[yellow]tables without a description:[/yellow] {', '.join(t.name for t in undocumented)}")
+    if problems:
+        raise typer.Exit(1)
+    console.print(f"[green]ok[/green] matches the database ({len(catalog.tables)} tables, views run)")
+
+
 @app.command("setup-reader")
 def setup_reader_command(
     tables: Annotated[str | None, typer.Option(help="Comma-separated tables to allow (default: all)")] = None,

@@ -313,3 +313,36 @@ def test_agent_end_to_end_on_oracle(reader_url: str, tmp_path: Path) -> None:
         assert result.sql.endswith("FETCH FIRST 1 ROWS ONLY")
     finally:
         services.close()
+
+
+@needs_oracle
+def test_init_semantic_then_validate_layer_on_oracle(
+    reader_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from tally.cli import app
+
+    for name, value in {
+        "TALLY_ENV_FILE": "/dev/null",
+        "TALLY_DB_DIALECT": "oracle",
+        "TALLY_READER_DATABASE_URL": reader_url,
+        "TALLY_DATA_SCHEMA": SCHEMA,
+    }.items():
+        monkeypatch.setenv(name, value)
+    runner = CliRunner()
+    output = tmp_path / "layer.yaml"
+    created = runner.invoke(app, ["init-semantic", "--output", str(output)])
+    assert created.exit_code == 0, created.output
+    text = output.read_text(encoding="utf-8")
+    assert "@example.com" not in text  # personal data never copied into the file
+    layer = load_semantic_layer(output)
+    assert layer.tables["customers"].columns["email"].pii and layer.tables["customers"].columns["name"].pii
+    assert layer.tables["regions"].description == "Sales regions"  # Oracle comment
+    assert runner.invoke(app, ["init-semantic", "--output", str(output)]).exit_code == 1  # no silent overwrite
+    checked = runner.invoke(app, ["validate-layer", str(output)])
+    assert checked.exit_code == 0, checked.output
+    broken = tmp_path / "broken.yaml"
+    broken.write_text(text.replace("  orders:", "  ordres:", 1), encoding="utf-8")
+    failed = runner.invoke(app, ["validate-layer", str(broken)])
+    assert failed.exit_code == 1 and "tables.ordres" in failed.output

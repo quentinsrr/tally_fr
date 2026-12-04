@@ -1,0 +1,139 @@
+# =====================================================================================================================
+# Modèle de couche sémantique, commenté. Exemple fictif : activité d'un hôpital (séjours, unités, actes).
+#
+# Pour ta base : `tally init-semantic` écrit configs/semantic_layer.yaml depuis le schéma réel, puis tu le complètes
+# en t'inspirant de ce fichier. Guide : docs/couche-semantique.md. Vérification : `tally validate-layer`.
+#
+# Ce fichier se charge tel quel (tests/test_semantic_template.py) : toute clé inconnue fait échouer le chargement.
+# =====================================================================================================================
+
+version: 1
+company: Hôpital Exemple
+description: >-
+  Activité d'hospitalisation : séjours, unités médicales et actes réalisés. Pour suivre le nombre de séjours, la
+  durée moyenne de séjour et l'activité par unité et par mois.
+dialect: oracle          # postgres | oracle : le dialecte dans lequel sont écrits les SQL de ce fichier
+
+reporting:
+  timezone: Europe/Paris
+  currency: EUR          # "" = pas de contrôle de devise
+  language: fr           # réponses en français, nombres au format 1 234,5 et 12,5 %
+  fiscal_year_start_month: 1
+  first_data_date: "2022-01-01"
+  last_data_date: "2026-11-30"
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Règles métier : vraies pour toutes les questions. Une règle = une phrase vérifiable. Écrire ce qu'un nouvel analyste
+# se ferait reprocher d'ignorer : filtres implicites, rattachement temporel, unités, pièges connus.
+# ---------------------------------------------------------------------------------------------------------------------
+rules:
+  - Un séjour est compté dans le mois de sa date de sortie (date_sortie), sauf si la question parle d'entrées.
+  - Les séjours annulés (statut = 'ANN') et les patients de test (patient_test = 'O') sont exclus de tout indicateur.
+    La vue sejours_valides applique déjà ces deux filtres.
+  - La durée de séjour est date_sortie - date_entree en jours ; un séjour de 0 jour est un séjour ambulatoire.
+  - Les montants sont en euros TTC.
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Synonymes : mots des utilisateurs -> concept. Ils aident la recherche du contexte (accents ignorés).
+# ---------------------------------------------------------------------------------------------------------------------
+synonyms:
+  sejours: [hospitalisations, admissions, séjour, stays]
+  unites: [service, services, UF, unité médicale, pôle]
+  actes: [interventions, procédures, CCAM]
+  ambulatoire: [hôpital de jour, HDJ, séjour de 0 jour]
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Termes ambigus : quand un mot change les chiffres selon son sens, l'agent demande (TALLY_CLARIFY_POLICY=ask) ou
+# applique `default` en le disant (assume). triggers / resolved_by : regex cherchées en minuscules, avec et sans accents.
+# ---------------------------------------------------------------------------------------------------------------------
+ambiguities:
+  - id: rattachement_sejour
+    description: Un séjour peut être rattaché au mois de son entrée ou de sa sortie.
+    triggers: ['\bs[ée]jours?\b', '\bhospitalisations?\b']
+    resolved_by: ["\\bentr[ée]es?\\b", "\\bsorties?\\b", "date d.entr[ée]e", "date de sortie", "\\badmissions?\\b"]
+    question: Faut-il compter les séjours à leur date d'entrée ou à leur date de sortie ?
+    options:
+      - {value: sortie, label: Date de sortie (convention habituelle), clarifies: "séjours rattachés à leur date de sortie"}
+      - {value: entree, label: Date d'entrée, clarifies: "séjours rattachés à leur date d'entrée"}
+    default: sortie
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Vues sémantiques : du SQL nommé qui applique les règles une fois. Le modèle les lit comme des tables ; Tally les
+# développe en CTE avant validation. Écrites dans le dialecte de la base. `columns` documente leurs sorties.
+# ---------------------------------------------------------------------------------------------------------------------
+semantic_views:
+  sejours_valides:
+    description: Séjours non annulés, hors patients de test, avec leur unité et leur durée.
+    synonyms: [séjours, hospitalisations]
+    columns:
+      sejour_id: Identifiant du séjour
+      date_entree: Date d'entrée
+      date_sortie: Date de sortie (date de rattachement par défaut)
+      unite_code: Code de l'unité médicale de sortie
+      duree_jours: Durée du séjour en jours (0 = ambulatoire)
+      mode_entree: Mode d'entrée (URG = urgences, PROG = programmé)
+    sql: |
+      SELECT s.id AS sejour_id, s.date_entree, s.date_sortie, u.code AS unite_code,
+             TRUNC(s.date_sortie) - TRUNC(s.date_entree) AS duree_jours, s.mode_entree
+      FROM sejours s
+      JOIN unites u ON u.id = s.unite_sortie_id
+      WHERE s.statut <> 'ANN' AND s.patient_test = 'N'
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Métriques : un nom, une définition, une expression SQL (sur une vue de préférence). Le modèle les réutilise telles
+# quelles : c'est là que vit « la » bonne définition d'un indicateur.
+# ---------------------------------------------------------------------------------------------------------------------
+metrics:
+  nb_sejours:
+    description: Nombre de séjours valides.
+    synonyms: [nombre d'hospitalisations, volume]
+    view: sejours_valides
+    sql: COUNT(*)
+  dms:
+    description: Durée moyenne de séjour en jours, hors ambulatoire.
+    synonyms: [durée moyenne de séjour, DMS]
+    view: sejours_valides
+    sql: ROUND(AVG(CASE WHEN duree_jours > 0 THEN duree_jours END), 1)
+  taux_ambulatoire:
+    description: Part des séjours de 0 jour, entre 0 et 1.
+    view: sejours_valides
+    sql: ROUND(AVG(CASE WHEN duree_jours = 0 THEN 1 ELSE 0 END), 4)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Tables : une phrase par table, et chaque colonne dont le nom ne suffit pas. Raccourci : `colonne: "description"`.
+#   pii: true      -> la colonne n'est jamais montrée au modèle et toute requête qui la lit est bloquée
+#   sample: false  -> ne pas montrer ses valeurs distinctes au modèle (texte libre, codes sensibles)
+#   allowed: false -> la table est retirée du contexte et des requêtes
+# ---------------------------------------------------------------------------------------------------------------------
+tables:
+  sejours:
+    description: Un séjour hospitalier par ligne, de l'entrée à la sortie.
+    synonyms: [hospitalisations]
+    columns:
+      id: Identifiant du séjour
+      ipp: {description: Identifiant permanent du patient, pii: true}
+      nom_patient: {description: Nom du patient, pii: true}
+      date_entree: Date et heure d'entrée
+      date_sortie: Date et heure de sortie
+      unite_sortie_id: Unité médicale de sortie
+      statut: {description: "VAL = validé, ANN = annulé", sample: true}
+      patient_test: O si patient de test (à exclure)
+      mode_entree: URG = urgences, PROG = programmé
+      commentaire: {description: Texte libre saisi par le service, sample: false}
+  unites:
+    description: Unités médicales (services).
+    columns:
+      id: Identifiant
+      code: Code court de l'unité
+      libelle: Libellé de l'unité
+      pole: Pôle de rattachement
+  journal_technique:
+    allowed: false         # table technique : jamais proposée au modèle
+
+# Jointures connues en plus des clés étrangères déclarées dans la base.
+joins:
+  - [sejours.unite_sortie_id, unites.id]
+
+# Fonctions SQL supplémentaires autorisées (en plus de la liste par défaut du dialecte).
+functions:
+  allow: []

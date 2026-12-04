@@ -154,6 +154,46 @@ def build_services(
     return _assemble(settings, db, layer, catalog, executor, llm=llm, store=store, memory_store=memory_store, tag=tag)
 
 
+def introspect_schema(settings: Settings, layer: SemanticLayer = EMPTY_LAYER) -> Catalog:
+    """The catalog of the configured database merged with `layer`, without building the model or the agent."""
+    if settings.db_dialect == "oracle":
+        oracle = OracleDatabase(
+            settings.reader_database_url, schema=settings.data_schema, timezone=layer.reporting.timezone or "UTC"
+        )
+        try:
+            with oracle.reader() as conn:
+                return introspect_oracle(conn, schema=settings.data_schema, layer=layer)
+        finally:
+            oracle.close()
+    db = Database(settings.database_url, settings.resolved_reader_url)
+    try:
+        return build_catalog(db, settings, layer)
+    finally:
+        db.close()
+
+
+def layer_problems(catalog: Catalog, layer: SemanticLayer) -> list[str]:
+    """References in the semantic layer that the database does not have (typos, renamed or ungranted tables)."""
+    problems: list[str] = []
+    for table, meta in layer.tables.items():
+        info = catalog.tables.get(table)
+        if info is None:
+            if meta.allowed:
+                problems.append(f"tables.{table}: no such table visible to the reader (typo, or no SELECT grant?)")
+            continue
+        known = {c.name for c in info.columns}
+        problems.extend(
+            f"tables.{table}.columns.{column}: no such column" for column in meta.columns if column not in known
+        )
+    for left, right in layer.joins:
+        for side in (left, right):
+            table, column = side.split(".")
+            info = catalog.tables.get(table)
+            if info is None or info.column(column) is None:
+                problems.append(f"joins: {side} does not exist")
+    return problems
+
+
 def _oracle_backend(settings: Settings) -> tuple[OracleDatabase, SemanticLayer, Catalog, Executor]:
     if settings.region_scope != "*":
         raise RuntimeError("TALLY_REGION_SCOPE (row-level security) is only implemented for PostgreSQL")

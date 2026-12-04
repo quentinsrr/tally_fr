@@ -22,6 +22,13 @@ _NUMBER = re.compile(
     r"(?<![\w.])(?P<sign>[-−])?\$?(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
     r"(?P<suffix>\s?(?:%|percent\b|pct\b|[kK]\b|[mM]\b|[bB]n?\b|thousand\b|million\b|billion\b))?"
 )
+# French: thousands separated by a (narrow, non-breaking) space, decimal comma; "1,812" is 1.812 there.
+_NUMBER_FR = re.compile(
+    r"(?<![\w.,])(?P<sign>[-−])?(?P<num>\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:,\d+)?|\d+(?:,\d+)?)"
+    r"(?P<suffix>\s?(?:%|pour ?cent\b|[kK]\b|M(?=\b|€)|Mds?\b|millions?\b|milliards?\b|mille\b))?"
+)
+_SCALE_FR = {"k": 1e3, "mille": 1e3, "m": 1e6, "million": 1e6, "millions": 1e6, "md": 1e9, "mds": 1e9,
+             "milliard": 1e9, "milliards": 1e9}  # fmt: skip
 _SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
 _DATE = re.compile(r"^(\d{4})-(\d{2})(?:-(\d{2}))?")
 SMALL_INT_LIMIT = 12
@@ -48,18 +55,20 @@ class AnswerCheck:
         return {"ok": self.ok, "numbers": self.numbers, "unsupported": self.unsupported, "issues": self.issues}
 
 
-def extract_numbers(text: str) -> list[FoundNumber]:
+def extract_numbers(text: str, language: str = "en") -> list[FoundNumber]:
     found: list[FoundNumber] = []
-    for match in _NUMBER.finditer(text):
-        raw = match.group("num").replace(",", "")
+    french = language == "fr"
+    for match in (_NUMBER_FR if french else _NUMBER).finditer(text):
+        raw = match.group("num")
+        raw = re.sub(r"[ \u00a0\u202f]", "", raw).replace(",", ".") if french else raw.replace(",", "")
         try:
             value = float(raw)
         except ValueError:
             continue
         decimals = len(raw.split(".")[1]) if "." in raw else 0
         suffix = (match.group("suffix") or "").strip().lower()
-        percent = suffix in {"%", "percent", "pct"}
-        scale = _SCALE.get(suffix, 1.0)
+        percent = suffix in {"%", "percent", "pct", "pour cent", "pourcent"}
+        scale = (_SCALE_FR if french else _SCALE).get(suffix, 1.0)
         sign = -1.0 if match.group("sign") else 1.0
         found.append(
             FoundNumber(
@@ -129,6 +138,7 @@ def check_answer(
     columns: Sequence[str] = (),
     sql: str = "",
     today: dt.date | None = None,
+    language: str = "en",
 ) -> AnswerCheck:
     """Column names count as part of the result ("net_revenue_q3_2026" allows 2026)."""
     context = [question, *(c.replace("_", " ") for c in columns), *sql_literals(sql)]
@@ -136,7 +146,7 @@ def check_answer(
     if today is not None:
         references.extend([float(today.year), float(today.month), float(today.day)])
     references.append(float(row_count))
-    numbers = extract_numbers(answer)
+    numbers = extract_numbers(answer, language)
     unsupported = [n.text for n in numbers if not _supported(n, references)]
     return AnswerCheck(ok=not unsupported, numbers=[n.text for n in numbers], unsupported=unsupported)
 
@@ -168,44 +178,65 @@ _SYMBOLS = {"USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
 _MONEY_WORDS = ("revenue", "amount", "price", "cost", "sales", "montant", "chiffre", "_ca", "budget", "margin")
 
 
-def format_number(value: Any, column: str = "", currency: str = "") -> str:
-    """`currency`: the semantic layer's ISO code. Without one, only columns named *_usd get a "$" (the demo)."""
+def format_number(value: Any, column: str = "", currency: str = "", language: str = "en") -> str:
+    """`currency`: the semantic layer's ISO code. Without one, only columns named *_usd get a "$" (the demo).
+    French: 1 234,50 €, 12,5 %."""
+    french = language == "fr"
     if value is None:
-        return "no value"
+        return "aucune valeur" if french else "no value"
     if isinstance(value, bool):
-        return "yes" if value else "no"
+        return ("oui" if value else "non") if french else ("yes" if value else "no")
     if isinstance(value, int | float | Decimal):
         number = float(value)
         name = column.lower()
-        if any(k in name for k in ("pct", "share", "rate", "ratio")) and abs(number) <= 5:
-            return f"{number * 100:.1f}%"
+        if any(k in name for k in ("pct", "share", "rate", "ratio", "taux", "part")) and abs(number) <= 5:
+            return _fr(f"{number * 100:.1f}") + " %" if french else f"{number * 100:.1f}%"
         if currency:
             code = currency.upper()
             money = name.endswith(f"_{code.lower()}") or any(w in name for w in _MONEY_WORDS)
             prefix = _SYMBOLS.get(code, f"{code} ") if money else ""
         else:
             prefix = "$" if name.endswith("_usd") or "revenue" in name or "usd" in name else ""
+        if french:
+            text = _fr(f"{int(number):,}" if number.is_integer() and not prefix else f"{number:,.2f}")
+            return f"{text} {prefix.strip()}" if prefix else text
         if number.is_integer() and not prefix:
             return f"{int(number):,}"
         return f"{prefix}{number:,.2f}"
     return str(value)
 
 
+def _fr(english: str) -> str:
+    """1,234.5 -> 1 234,5 (no-break space, as in French typography)."""
+    return english.replace(",", "\u00a0").replace(".", ",")
+
+
 def template_answer(
-    columns: Sequence[str], rows: Sequence[Sequence[Any]], row_count: int, truncated: bool, currency: str = ""
+    columns: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    row_count: int,
+    truncated: bool,
+    currency: str = "",
+    language: str = "en",
 ) -> str:
     """A plain answer built from the result only (used when the model's answer kept citing other numbers)."""
+    french = language == "fr"
     if row_count == 0:
-        return "No rows matched the question."
+        return "Aucune ligne ne correspond à la question." if french else "No rows matched the question."
 
     def describe(row: Sequence[Any]) -> str:
         return ", ".join(
-            f"{col.replace('_', ' ')} {format_number(val, col, currency)}"
+            f"{col.replace('_', ' ')} {format_number(val, col, currency, language)}"
             for col, val in zip(columns, row, strict=False)
         )
 
+    label = "Résultat :" if french else "Result:"
     if row_count == 1:
-        return f"Result: {describe(rows[0])}."
+        return f"{label} {describe(rows[0])}."
     shown = "; ".join(describe(r) for r in rows[:3])
-    more = f" ({row_count} rows{', truncated' if truncated else ''}; first 3 shown)" if row_count > 3 else ""
-    return f"Result: {shown}{more}."
+    if row_count <= 3:
+        return f"{label} {shown}."
+    if french:
+        cut = ", tronqué" if truncated else ""
+        return f"{label} {shown} ({row_count} lignes{cut} ; 3 premières affichées)."
+    return f"{label} {shown} ({row_count} rows{', truncated' if truncated else ''}; first 3 shown)."

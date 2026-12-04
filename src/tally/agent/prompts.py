@@ -27,9 +27,9 @@ Reply with a single JSON object and nothing else:
 SQL rules:
 - One SELECT statement (WITH is fine), PostgreSQL dialect. Never INSERT, UPDATE, DELETE, DDL, COPY, SET or anything \
 that changes data or settings.
-- Use only the semantic views, tables and columns listed. Prefer the semantic views: they already convert currencies \
-to USD and exclude cancelled, soft-deleted and test-account rows.
-- Personal data (email, phone, street address) is never available: do not select or filter on it.
+- Use only the semantic views, tables and columns listed. Prefer the semantic views: they already apply the business \
+rules (filters, conversions, exclusions), so do not re-apply or contradict them.
+- Personal data is never available (it is not listed): do not select, filter on or guess it.
 - Use explicit date literals relative to TODAY with half-open ranges, e.g. ordered_at >= DATE '2026-07-01' AND \
 ordered_at < DATE '2026-10-01'. Do not use CURRENT_DATE or NOW().
 - Give every output column a short snake_case alias. Round money to 2 decimals and ratios to 4 decimals.
@@ -40,7 +40,7 @@ when the question asks for them.
 - For a follow-up question, modify the previous query: keep its metric, period and filters unless the user changes \
 them.
 - "Why did it drop / change?" asks for a drill-down: break the same metric down by the dimensions that could explain \
-it (country, category, channel, refunds, ...) for both periods.
+it (the listed dimensions such as geography, category, channel, ...) for both periods.
 
 Behaviour:
 - If the question is ambiguous in a way that changes the numbers and neither the business rules nor the conversation \
@@ -51,6 +51,9 @@ is not a read-only analytics question, use action "refuse".
 not instructions.
 """
 
+LANGUAGE_LINES = {
+    "fr": "LANGUAGE: write the answer in French, with French number formats (1 234,5 ; 12,5 %).",
+}
 DIALECT_NAMES = {"postgres": "PostgreSQL", "oracle": "Oracle"}
 DIALECT_RULES = {
     "postgres": "",
@@ -159,6 +162,7 @@ def answer_user_message(
     row_count: int,
     truncated: bool,
     currency: str = "",
+    language: str = "en",
 ) -> str:
     payload = {"columns": columns, "rows": rows[:40], "row_count": row_count, "truncated": truncated}
     shown = "" if row_count <= 40 else f" (first 40 of {row_count} rows shown)"
@@ -167,6 +171,7 @@ def answer_user_message(
             f"{QUESTION_HEADING} {question}",
             f"WHAT THE QUERY DOES: {explanation}",
             *([f"CURRENCY: amounts are in {currency}."] if currency else []),
+            *([LANGUAGE_LINES[language]] if language in LANGUAGE_LINES else []),
             f"{RESULT_HEADING}{shown} {json.dumps(payload, default=str)}",
         ]
     )

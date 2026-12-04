@@ -509,6 +509,7 @@ class Agent:
                     row_count=result.row_count,
                     truncated=result.truncated,
                     currency=self._currency(),
+                    language=self._language(),
                 ),
             },
         ]
@@ -532,6 +533,7 @@ class Agent:
                 columns=result.columns,
                 sql=result.sql,
                 today=self.config.today,
+                language=self._language(),
             )
             check.issues = answer_issues(answer, result.columns, result.column_types, self._currency())
             check.ok = check.ok and not check.issues
@@ -552,6 +554,7 @@ class Agent:
                 columns=result.columns,
                 sql=result.sql,
                 today=self.config.today,
+                language=self._language(),
             )
             if first_check is not None:
                 check.unsupported = first_check.unsupported
@@ -601,6 +604,9 @@ class Agent:
             path.write_text(json.dumps(trace, indent=1, default=str, ensure_ascii=False), encoding="utf-8")
         except OSError:
             return  # a trace must never break an answer
+
+    def _language(self) -> str:
+        return self.catalog.layer.reporting.language if self.config.semantic_layer else "en"
 
     def _currency(self) -> str:
         return self.catalog.layer.reporting.currency if self.config.semantic_layer else ""

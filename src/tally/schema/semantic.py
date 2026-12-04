@@ -4,9 +4,10 @@ semantic views, loaded from YAML and validated (unknown keys fail at load time).
 from __future__ import annotations
 
 import re
+import unicodedata
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -79,21 +80,33 @@ class Ambiguity(_Strict):
         return self
 
     def triggered_by(self, text: str) -> bool:
-        lowered = text.lower()
-        return any(re.search(p, lowered) for p in self.triggers)
+        return _matches(self.triggers, text)
 
     def resolved_in(self, text: str) -> bool:
-        lowered = text.lower()
-        return any(re.search(p, lowered) for p in self.resolved_by)
+        return _matches(self.resolved_by, text)
 
     def option(self, value: str) -> AmbiguityOption | None:
         return next((o for o in self.options if o.value == value), None)
+
+
+def strip_accents(text: str) -> str:
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
+
+
+def _matches(patterns: list[str], text: str) -> bool:
+    """Patterns are searched in the lower-cased text, with and without its accents, so "periode" in a pattern
+    matches "période" in a question, and "séjour" still matches "séjour"."""
+    lowered = text.lower()
+    variants = {lowered, strip_accents(lowered)}
+    return any(re.search(p, v) for p in patterns for v in variants)
 
 
 class Reporting(_Strict):
     timezone: str = "UTC"
     currency: str = ""
     """ISO code of the amounts (EUR, USD...). When set, an answer naming another currency is sent back."""
+    language: Literal["en", "fr"] = "en"
+    """Language of the answers; fr also reads and writes numbers as 1 234,5 and 12,5 %."""
     fiscal_year_start_month: int = 1
     first_data_date: str | None = None
     last_data_date: str | None = None

@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from tally.schema.catalog import Catalog, TableInfo
+from tally.schema.semantic import strip_accents
 
 _STOP = frozenset(
     "a an and are as at be by did do does for from had has have how i in is it its last me my of on or our per show "
@@ -23,9 +24,20 @@ _STOP = frozenset(
 )
 
 
+_STOP_FR = frozenset(
+    "le la les un une des du de d l au aux et ou en dans par pour sur sous avec sans ce cet cette ces quel quelle "
+    "quels quelles qui que quoi combien est sont etait ont a fait faire nous vous ils elles on mon ma mes notre nos "
+    "leur leurs son sa ses plus moins entre chaque tous toutes tout donne donner liste montre afficher dernier "
+    "derniere derniers dernieres".split()
+)
+
+
 def tokenize(text: str) -> list[str]:
-    words = re.findall(r"[a-z0-9]+", text.lower().replace("_", " "))
-    return [_stem(w) for w in words if w not in _STOP and len(w) > 1]
+    """Lower case, accents removed (French questions match English or unaccented schema names), stop words of
+    both languages dropped, light plural stemming."""
+    plain = strip_accents(text.lower().replace("_", " "))
+    words = re.findall(r"[a-z0-9]+", plain)
+    return [_stem(w) for w in words if w not in _STOP and w not in _STOP_FR and len(w) > 1]
 
 
 def _stem(word: str) -> str:
