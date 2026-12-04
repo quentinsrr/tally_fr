@@ -11,14 +11,17 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tally.agent.loop import Agent, AgentResult
 from tally.db import Database
 from tally.eval.benchmark import BenchmarkItem, conversation_chain
 from tally.eval.compare import Comparison, compare_results
-from tally.sql.executor import Executor, QueryError, run_owner_query
+from tally.sql.executor import Executor, QueryError, QueryResult, run_owner_query
 from tally.sql.expand import expand_views
+
+if TYPE_CHECKING:
+    from tally.services import Services
 
 Progress = Callable[[str, dict[str, Any]], None]
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
@@ -27,15 +30,38 @@ _PHONE = re.compile(r"\+\d{2} \d{3} \d{7}")
 
 @dataclass
 class GoldCache:
-    db: Database
+    """Reference ("gold") results, computed once per item. The gold SQL is trusted (hand-written): on PostgreSQL it
+    runs on the owner connection; with `run` (Oracle) through that function, in the target's dialect."""
+
+    db: Database | None
     views: dict[str, str]
+    run: Callable[[str], QueryResult] | None = None
+    dialect: str = "postgres"
     _cache: dict[str, list[tuple[Any, ...]]] = field(default_factory=dict)
 
     def rows(self, item: BenchmarkItem) -> list[tuple[Any, ...]]:
         if item.id not in self._cache:
-            sql = expand_views(item.gold_sql, self.views).sql
-            self._cache[item.id] = run_owner_query(self.db, sql).rows
+            sql = expand_views(item.gold_sql, self.views, self.dialect).sql
+            if self.run is not None:
+                result = self.run(sql)
+            elif self.db is not None:
+                result = run_owner_query(self.db, sql)
+            else:
+                raise RuntimeError("GoldCache needs a database or a run function")
+            self._cache[item.id] = result.rows
         return self._cache[item.id]
+
+
+def gold_cache(services: Services) -> GoldCache:
+    """The gold cache for the configured database."""
+    from tally.backends.oracle import OracleDatabase, OracleExecutor
+
+    views = {n: v.sql for n, v in services.catalog.views.items()}
+    if isinstance(services.db, OracleDatabase):
+        # Read-only like every query here, but without the agent's row cap and with a generous timeout.
+        runner = OracleExecutor(services.db, statement_timeout_ms=120_000, max_rows=1_000_000)
+        return GoldCache(None, views, run=runner.execute, dialect="oracle")
+    return GoldCache(services.db, views)
 
 
 def _first_attempt_rows(result: AgentResult, executor: Executor) -> list[tuple[Any, ...]] | None:

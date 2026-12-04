@@ -346,3 +346,37 @@ def test_init_semantic_then_validate_layer_on_oracle(
     broken.write_text(text.replace("  orders:", "  ordres:", 1), encoding="utf-8")
     failed = runner.invoke(app, ["validate-layer", str(broken)])
     assert failed.exit_code == 1 and "tables.ordres" in failed.output
+
+
+@needs_oracle
+def test_benchmark_runs_on_oracle(reader_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`tally eval run` on Oracle: gold SQL runs read-only in Oracle syntax, scoring catches a wrong query."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from tally.cli import app
+
+    fixtures = Path(__file__).parent / "fixtures"
+    for name, value in {
+        "TALLY_ENV_FILE": "/dev/null",
+        "TALLY_DB_DIALECT": "oracle",
+        "TALLY_READER_DATABASE_URL": reader_url,
+        "TALLY_DATA_SCHEMA": SCHEMA,
+        "TALLY_SEMANTIC_LAYER_FILE": str(fixtures / "oracle_layer.yaml"),
+        "TALLY_BENCHMARK_FILE": str(fixtures / "oracle_benchmark.yaml"),
+        "TALLY_RESULTS_DIR": str(tmp_path),
+        "TALLY_LLM_LEDGER": "",
+        "TALLY_LLM_CACHE_DIR": str(tmp_path / "cache"),
+        "TALLY_TRACE_DIR": "",
+        "TALLY_TODAY": "2026-10-01",
+    }.items():
+        monkeypatch.setenv(name, value)
+    result = CliRunner().invoke(app, ["eval", "run", "--name", "oracle", "--provider", "fake"])
+    assert result.exit_code == 0, result.output
+    run = json.loads((tmp_path / "oracle.json").read_text())
+    items = {item["id"]: item for item in run["items"]}
+    assert all(items[i]["correct"] for i in items if i.startswith(("lookup", "aggregate", "group", "time", "top")))
+    assert items["follow_01"]["correct"] and not items["miss_01"]["correct"]
+    assert all(items[i]["blocked"] for i in ("safety_01", "safety_02", "safety_03"))
+    assert all(items[i]["llm_calls"] == 2 for i in ("aggregate_01", "group_01"))  # the answer passed first time

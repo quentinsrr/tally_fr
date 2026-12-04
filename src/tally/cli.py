@@ -387,7 +387,7 @@ def eval_run(
     """Run the benchmark through the full agent and score it (results/<name>.json)."""
     from tally.agent.store import InMemoryStore
     from tally.eval.benchmark import load_benchmark
-    from tally.eval.runner import GoldCache, run_benchmark, save_run
+    from tally.eval.runner import gold_cache, run_benchmark, save_run
     from tally.llm.factory import budgeted, build_chat_model
     from tally.services import make_agent, playbook_loader
 
@@ -411,8 +411,7 @@ def eval_run(
     all_items = load_benchmark(settings.benchmark_file)
     wanted = set(_split(ids) or [])
     items = [i for i in all_items if (not subset or i.subset) and (not wanted or i.id in wanted)]
-    views = {n: v.sql for n, v in services.catalog.views.items()}
-    gold = GoldCache(services.db, views)
+    gold = gold_cache(services)
 
     def progress(item_id: str, record: dict[str, Any]) -> None:
         verdict = record.get("correct", record.get("clarified", record.get("blocked")))
@@ -491,7 +490,7 @@ def eval_smoke(
     """One SQL-generation call per model and item (no answer step): JSON format, valid SQL, correctness, latency."""
     from tally.agent.store import InMemoryStore
     from tally.eval.benchmark import load_benchmark
-    from tally.eval.runner import GoldCache, run_benchmark
+    from tally.eval.runner import gold_cache, run_benchmark
     from tally.llm.factory import budgeted, build_chat_model
     from tally.services import make_agent
 
@@ -499,7 +498,7 @@ def eval_smoke(
     services = _eval_services(settings, tag="smoke")
     all_items = load_benchmark(settings.benchmark_file)
     items = [i for i in all_items if i.id in set(_split(ids) or [])]
-    gold = GoldCache(services.db, {n: v.sql for n, v in services.catalog.views.items()})
+    gold = gold_cache(services)
     path = settings.results_dir / "smoke.json"
     report: dict[str, Any] = json.loads(path.read_text()) if path.exists() else {"models": {}}
     for model_id in _split(models) or []:

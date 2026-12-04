@@ -1,5 +1,11 @@
 # Tally: ask your database questions in plain English and get checked SQL, a chart and an answer
 
+> **Fork personnel.** Adapté à une base **Oracle** et à un **LLM local (Ollama)**, réponses en français. Démarrer :
+> [`docs/oracle.md`](docs/oracle.md) (compte lecteur, `.env`), [`docs/couche-semantique.md`](docs/couche-semantique.md)
+> (`tally init-semantic`, `tally validate-layer`), [`docs/benchmark.md`](docs/benchmark.md) (`tally eval run`).
+> Déboguer une réponse : `tally trace`. Le reste de ce README décrit le projet d'origine et sa démo Lumora
+> (`TALLY_ENV_FILE=examples/lumora/lumora.env`).
+
 **An analytics agent for business users: it finds the relevant tables, writes the SQL, proves the query can only read (no writes, no personal data, no runaway joins), runs it as a read-only database role, fixes its own mistakes, asks when a question is ambiguous, and answers with numbers taken from the result.**
 
 [![CI](https://github.com/gelevanog/text-to-sql-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/gelevanog/text-to-sql-agent/actions/workflows/ci.yml)

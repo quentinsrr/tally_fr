@@ -64,12 +64,19 @@ class FakeModel:
     def _answer(messages: Sequence[Message]) -> str:
         prompt = messages[1]["content"]
         payload: dict[str, Any] = {}
+        currency, language = "", "en"
         for line in prompt.splitlines():
             if line.startswith(RESULT_HEADING):
                 payload = json.loads(line[line.index("{") :])
+            elif line.startswith("CURRENCY: amounts are in "):
+                currency = line.removeprefix("CURRENCY: amounts are in ").rstrip(".")
+            elif line.startswith("LANGUAGE: write the answer in French"):
+                language = "fr"
         return template_answer(
             payload.get("columns", []),
             payload.get("rows", []),
             int(payload.get("row_count", 0)),
             bool(payload.get("truncated")),
+            currency,
+            language,
         )

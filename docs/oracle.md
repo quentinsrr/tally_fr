@@ -55,7 +55,12 @@ TALLY_STATEMENT_TIMEOUT_MS=30000
 
 - Identifiers created with quotes in mixed case (`"MyTable"`) are not supported; unquoted names are.
 - Row-level security (`TALLY_REGION_SCOPE`) is PostgreSQL only; on Oracle use VPD policies on the reader account.
-- The benchmark runner (`tally eval`) executes gold SQL on PostgreSQL only for now.
+- History and the audit log are kept in memory only (lost when the API restarts).
+
+## Benchmark
+
+`tally eval run` works on Oracle: the gold SQL is Oracle SQL and runs read-only as the reader. See
+[benchmark.md](benchmark.md) and `configs/benchmark.template.yaml`.
 
 ## Tests
 

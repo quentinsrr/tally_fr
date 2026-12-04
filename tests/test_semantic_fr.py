@@ -149,3 +149,11 @@ def test_tokenize_french_questions() -> None:
 def test_skeleton_round_trips_through_yaml_safely() -> None:
     data = yaml.safe_load(skeleton_yaml(CATALOG, schema="public", dialect="postgres"))
     assert data["rules"] == [] and data["functions"] == {"allow": []}
+
+
+def test_benchmark_template_loads() -> None:
+    from tally.eval.benchmark import load_benchmark
+
+    items = load_benchmark(ROOT / "configs" / "benchmark.template.yaml")
+    assert {i.expect for i in items} == {"answer", "clarify", "block"}
+    assert any(i.follow_up_of for i in items) and any(i.order_matters for i in items)
