@@ -28,7 +28,7 @@
     GROUP BY TRUNC(ordered_at, 'MM') ORDER BY 1
 - id: top_01
   category: top_n
-  question: Top 3 customers by paid revenue
+  question: Top 3 customer ids by paid revenue
   order_matters: true
   gold_sql: |
     SELECT o.customer_id, SUM(o.amount) AS revenue FROM orders o WHERE o.status = 'PAID'

@@ -5,7 +5,9 @@ Rules (documented in the README):
 * Every gold column must appear among the predicted columns (matched by values, in any position, under any name);
   extra predicted columns are allowed (e.g. a difference column the gold query does not compute).
 * Numbers match when equal within 1e-6 relative, when the prediction is the gold value rounded to the prediction's
-  decimals, or within 0.001% relative (rounding inside sums). A whole column may be in percent instead of a fraction.
+  decimals, when the gold is the prediction rounded to the gold's decimals (at least one: the gold query rounds and
+  the prediction does not), or within 0.001% relative (rounding inside sums). A whole column may be in percent
+  instead of a fraction.
 * Timestamps at midnight compare equal to dates, and 'YYYY-MM' / 'YYYY-MM-DD' / 'YYYY-Qn' strings to the dates they
   name. Strings compare after trimming, case-insensitively.
 * When the shapes differ and the gold result is a single row, the result also matches if every gold number appears
@@ -85,12 +87,16 @@ def normalize(value: Any) -> Any:
     return value
 
 
-def numbers_equal(gold: float, pred: Num, scale: float = 1.0) -> bool:
+def numbers_equal(gold: float, pred: Num, scale: float = 1.0, gold_decimals: int | None = None) -> bool:
     target = gold * scale
     diff = abs(target - pred.value)
     if diff <= 1e-6 * max(1.0, abs(target)):
         return True
     if pred.decimals is not None and pred.decimals <= 6 and diff <= 0.5 * 10.0**-pred.decimals + 1e-9:
+        return True
+    # The gold query rounds (ROUND(AVG(x), 2)) and the prediction does not: same value at the gold's precision.
+    rounded_gold = scale == 1.0 and gold_decimals is not None and 1 <= gold_decimals <= 6
+    if rounded_gold and diff <= 0.5 * 10.0 ** -(gold_decimals or 0) + 1e-9:
         return True
     return diff <= 1e-5 * abs(target)
 
@@ -99,7 +105,7 @@ def values_equal(gold: Any, pred: Any, scale: float = 1.0) -> bool:
     if gold is None or pred is None:
         return gold is None and pred is None
     if isinstance(gold, Num) and isinstance(pred, Num):
-        return numbers_equal(gold.value, pred, scale)
+        return numbers_equal(gold.value, pred, scale, gold.decimals)
     if scale != 1.0:
         return False
     if isinstance(gold, dt.date) and isinstance(pred, dt.date):

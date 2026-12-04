@@ -169,3 +169,11 @@ def test_one_row_comparison_against_one_row_per_period() -> None:
     result = compare_results(gold, pred)
     assert result.match and result.method == "values"
     assert not compare_results([("Paid Search", Decimal("446490.76"))], [("Paid Search", Decimal("1"))]).match
+
+
+def test_rounded_gold_matches_an_unrounded_prediction() -> None:
+    from tally.eval.compare import compare_results
+
+    assert compare_results([[Decimal("105.67")]], [[105.66666666666667]]).match
+    assert not compare_results([[Decimal("105.67")]], [[105.62]]).match
+    assert not compare_results([[10]], [[10.4]]).match  # an integer gold (a count) gets no tolerance
