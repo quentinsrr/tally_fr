@@ -104,6 +104,10 @@ class RetrievedContext:
         }
 
 
+FALLBACK_MAX_TABLES = 15
+"""Below this many tables, a question that matches nothing gets the whole schema."""
+
+
 class SchemaRetriever:
     def __init__(
         self,
@@ -223,10 +227,29 @@ class SchemaRetriever:
                 tables.append(name)
             elif name in self.catalog.views and name not in views:
                 views.append(name)
+        if not tables and not views and not metrics:
+            return self._fallback()
         tables = self._connect(tables)
         joins = [(a, b) for a, b in self.catalog.joins if a.split(".")[0] in tables and b.split(".")[0] in tables]
         joins.extend(self._view_joins(views, tables))
         context = RetrievedContext(tables=tables, views=views, metrics=metrics, joins=joins, scores=scores)
+        context.text = render_context(self.catalog, context)
+        return context
+
+    def _fallback(self) -> RetrievedContext:
+        """Nothing matched (e.g. a French question on an English schema with no synonyms): rather than an empty
+        context, from which the model can only invent names, give the whole schema when it is small, otherwise the
+        semantic layer's views and metrics (the curated part)."""
+        small = len(self.catalog.tables) <= FALLBACK_MAX_TABLES
+        tables = sorted(self.catalog.tables) if small else []
+        views = sorted(self.catalog.views)
+        context = RetrievedContext(
+            tables=tables,
+            views=views,
+            metrics=sorted(self.catalog.layer.metrics),
+            joins=[(a, b) for a, b in self.catalog.joins if a.split(".")[0] in tables and b.split(".")[0] in tables],
+            mode="fallback",
+        )
         context.text = render_context(self.catalog, context)
         return context
 

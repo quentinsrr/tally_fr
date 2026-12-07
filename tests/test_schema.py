@@ -218,3 +218,11 @@ def test_introspection_reads_grants_keys_counts_and_samples(services: Services) 
     view = catalog.views["order_revenue"]
     assert view.column("net_revenue_usd").type == "numeric"  # type: ignore[union-attr]
     assert not any(INJECTION_PRODUCT in s for t in catalog.tables.values() for c in t.columns for s in c.samples)
+
+
+def test_a_question_that_matches_nothing_gets_a_fallback_context(retriever: SchemaRetriever) -> None:
+    context = retriever.retrieve("zzqx wvvy")
+    assert context.mode == "fallback"
+    assert set(context.views) == set(CATALOG.views) and context.metrics
+    assert context.tables == (sorted(CATALOG.tables) if len(CATALOG.tables) <= 15 else [])
+    assert context.text

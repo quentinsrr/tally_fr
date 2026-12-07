@@ -34,6 +34,9 @@ date de naissance, adresse, téléphone, e-mail...). Il n'écrit jamais les vale
 4. **Règles.** Voir ci-dessous.
 5. **Vues sémantiques et métriques**, pour les indicateurs qui comptent.
 6. **Synonymes et ambiguïtés**, en relisant les questions que posent réellement les utilisateurs.
+   Si les noms de tables et de colonnes sont en anglais ou en codes (`ORD_AMT`) et les questions en français, les
+   synonymes français sont indispensables : sans eux la recherche ne trouve rien, et l'agent se rabat sur tout le
+   schéma (s'il a au plus 15 tables) ou sur les seules vues sémantiques (`retrieval` affiche alors `mode: fallback`).
 
 ## Écrire une bonne règle
 
