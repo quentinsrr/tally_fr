@@ -91,3 +91,20 @@ def test_template_answer_uses_the_declared_currency() -> None:
     assert "€575.00" in eur and "$" not in eur
     assert answer_issues(eur, columns, ["text", "integer", "numeric"], "EUR") == []
     assert "$575.00" in template_answer(columns, rows, 1, False)  # no currency declared: the old behaviour
+
+
+def test_extreme_claims_must_match_the_column_extreme() -> None:
+    columns, types = ["month", "revenue"], ["date", "numeric"]
+    rows = [("2026-01-01", 1952), ("2026-03-01", 1887), ("2026-07-01", 1741)]
+    wrong = (
+        "Revenue was 1,952 EUR in January, with the highest in March at 1,887 EUR and the lowest in July at 1,741 EUR."
+    )
+    issues = answer_issues(wrong, columns, types, "EUR", rows)
+    assert len(issues) == 1 and "highest" in issues[0] and "1952" in issues[0]
+    right = "Revenue peaked in January at 1,952 EUR; the lowest month was July at 1,741 EUR."
+    assert answer_issues(right, columns, types, "EUR", rows) == []
+    assert answer_issues("Le mois le plus élevé est mars avec 1 887 €.", columns, types, "EUR", rows, "fr")
+    assert answer_issues("Le plus faible : juillet, 1 741 €.", columns, types, "EUR", rows, "fr") == []
+    # A number that is not in the result, or no rows: left to the number check.
+    assert answer_issues("The highest was 5,000.", columns, types, "", rows) == []
+    assert answer_issues(wrong, columns, types, "EUR") == []

@@ -7,7 +7,7 @@ number check cannot see that, because every number is in the result. These check
 - result_issues: the grouping the question asks for (per month / par mois, by region / par région, top 10) must
   show up as a column, or as a row count. A miss goes back to the model once, as a correction.
 - answer_issues: the answer must not claim a time grain the result does not have, nor use another currency than the
-  semantic layer's.
+  semantic layer's, nor call a value the highest/lowest when the column holds a larger/smaller one.
 
 They are deliberately conservative (English and French phrasings, known dimensions only): a false alarm costs one
 model call, which is slow with a local model.
@@ -19,6 +19,7 @@ import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 # Time grains: how a question asks for them, and the column name fragments that satisfy them.
 _GRAINS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -150,7 +151,75 @@ def result_issues(
     return issues
 
 
-def answer_issues(answer: str, columns: Sequence[str], column_types: Sequence[str], currency: str = "") -> list[str]:
+# "highest in March at 1,887": the number that follows such a word (same clause) must be the column's extreme.
+_EXTREMES: dict[str, str] = {
+    "max": r"\b(?:highest|largest|biggest|greatest|maximum|peak(?:ed)?|plus (?:eleve|elevee|haut|haute|fort|forte|gros|"
+    r"grosse|grand|grande|important|importante)s?|maximum|maximal|maximale|record|pic)\b",
+    "min": r"\b(?:lowest|smallest|least|minimum|plus (?:bas|basse|faible|petit|petite)s?|minimal|minimale|creux)\b",
+}
+_CLAUSE_END = re.compile(
+    r"[.;!?\n]|,\s+(?:and|while|whereas|but|et|mais|alors)\b|\b(?:and|et|while)\s+(?:the|le|la|les)\b"
+)
+
+
+def extreme_issues(
+    answer: str, columns: Sequence[str], rows: Sequence[Sequence[Any]] | None, language: str = "en"
+) -> list[str]:
+    """Problems with "the highest/lowest ... is N" claims: N matches a numeric column but is not its max/min."""
+    from tally.agent.answer_check import extract_numbers  # local: answer_check is the heavier module
+
+    if not rows:
+        return []
+    numeric: dict[int, list[float]] = {}
+    for index in range(len(columns)):
+        values = [_number(row[index]) for row in rows if index < len(row)]
+        if values and all(v is not None for v in values):
+            numeric[index] = [v for v in values if v is not None]
+    if not numeric:
+        return []
+    text = normalize(answer)
+    issues: list[str] = []
+    for kind, pattern in _EXTREMES.items():
+        for match in re.finditer(pattern, text):
+            rest = text[match.end() : match.end() + 80]
+            end = _CLAUSE_END.search(rest)
+            numbers = extract_numbers(rest[: end.start()] if end else rest, language)
+            numbers = [n for n in numbers if not n.percent]
+            if not numbers:
+                continue
+            claimed = numbers[0]
+            tolerance = claimed.unit + 1e-9
+            matched = [i for i, vals in numeric.items() if any(abs(abs(v) - claimed.value) <= tolerance for v in vals)]
+            if not matched:
+                continue  # not a value of the result (the number check deals with it)
+            extreme = {i: (max(vals) if kind == "max" else min(vals)) for i, vals in numeric.items() if i in matched}
+            if all(abs(value - claimed.value) > tolerance for value in extreme.values()):
+                index = matched[0]
+                word = "highest" if kind == "max" else "lowest"
+                issues.append(
+                    f"the answer calls {claimed.text} the {word} value, but the {word} {columns[index]} in the result "
+                    f"is {extreme[index]:g}"
+                )
+    return issues
+
+
+def _number(cell: Any) -> float | None:
+    if isinstance(cell, bool) or cell is None:
+        return None
+    try:
+        return float(cell)
+    except (TypeError, ValueError):
+        return None
+
+
+def answer_issues(
+    answer: str,
+    columns: Sequence[str],
+    column_types: Sequence[str],
+    currency: str = "",
+    rows: Sequence[Sequence[Any]] | None = None,
+    language: str = "en",
+) -> list[str]:
     """Problems with what the answer claims about the result (empty = consistent)."""
     text = normalize(answer)
     issues: list[str] = []
@@ -167,4 +236,5 @@ def answer_issues(answer: str, columns: Sequence[str], column_types: Sequence[st
                 continue
             if any((m in answer) if not m.isalpha() else re.search(rf"\b{re.escape(m)}s?\b", text) for m in marks):
                 issues.append(f"the answer uses {code}, but amounts are in {expected}")
+    issues.extend(extreme_issues(answer, columns, rows, language))
     return issues

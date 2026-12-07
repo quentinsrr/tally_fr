@@ -535,7 +535,9 @@ class Agent:
                 today=self.config.today,
                 language=self._language(),
             )
-            check.issues = answer_issues(answer, result.columns, result.column_types, self._currency())
+            check.issues = answer_issues(
+                answer, result.columns, result.column_types, self._currency(), rows, self._language()
+            )
             check.ok = check.ok and not check.issues
             if check.ok:
                 result.answer_source = "model" if attempt == 0 else "model_retry"
