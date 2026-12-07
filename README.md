@@ -1,6 +1,11 @@
 # Tally: ask your database questions in plain English and get checked SQL, a chart and an answer
 
-> **Fork personnel.** Adapté à une base **Oracle** et à un **LLM local (Ollama)**, réponses en français. Démarrer :
+> **Fork personnel.** Adapté à une base **Oracle** et à un **LLM local (Ollama)**, réponses en français.
+>
+> **Utiliser :** `./tally.sh demarrer` puis ouvrir http://127.0.0.1:3000 · `./tally.sh question "…"` dans le terminal ·
+> `./tally.sh arreter`. Réglages lus dans `.env` (modèle : `.env.example`), ou `TALLY_PROFIL=fichier ./tally.sh …`.
+>
+> Brancher sa base :
 > [`docs/oracle.md`](docs/oracle.md) (compte lecteur, `.env`), [`docs/couche-semantique.md`](docs/couche-semantique.md)
 > (`tally init-semantic`, `tally validate-layer`), [`docs/benchmark.md`](docs/benchmark.md) (`tally eval run`).
 > Déboguer une réponse : `tally trace`. Le reste de ce README décrit le projet d'origine et sa démo Lumora

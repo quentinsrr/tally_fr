@@ -166,7 +166,9 @@ class Settings(BaseSettings):
     """One JSON trace per question (prompts, attempts, SQL, violations, costs, errors). Empty = off."""
 
     # ---- API
-    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:3000"])
+    cors_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
+    )
     results_dir: Path = Path("results")
     benchmark_file: Path = Path("configs/benchmark.yaml")
     log_level: str = Field(default="INFO", validation_alias=AliasChoices("LOG_LEVEL", "TALLY_LOG_LEVEL"))

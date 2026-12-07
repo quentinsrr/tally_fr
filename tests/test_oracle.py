@@ -48,6 +48,10 @@ def _build_bench() -> str:
         for user in (READER, SCHEMA):
             cur.execute("SELECT COUNT(*) FROM all_users WHERE username = :u", u=user)
             if cur.fetchone()[0]:
+                # A Tally started on the test profile (./tally.sh with .env.banc) may still hold sessions.
+                cur.execute("SELECT sid, serial# FROM v$session WHERE username = :u", u=user)
+                for sid, serial in cur.fetchall():
+                    cur.execute(f"ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE")
                 cur.execute(f"DROP USER {user} CASCADE")
         cur.execute(f"CREATE USER {SCHEMA} NO AUTHENTICATION QUOTA UNLIMITED ON users")
         cur.execute(f'CREATE USER {READER} IDENTIFIED BY "{READER_PASSWORD}"')

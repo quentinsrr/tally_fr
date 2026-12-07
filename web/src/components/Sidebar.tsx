@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { api, type Health } from "@/lib/api";
-import { cn, shortModel } from "@/lib/format";
+import { cn, setReporting, shortModel } from "@/lib/format";
 import { AskIcon, AuditIcon, EvalIcon, LogoMark, SchemaIcon, ShieldIcon } from "./icons";
 
 const NAV = [
@@ -19,7 +19,13 @@ export function Sidebar() {
   const pathname = usePathname();
   const [health, setHealth] = useState<Health | null>(null);
   useEffect(() => {
-    api.health().then(setHealth, () => setHealth(null));
+    api.health().then(
+      (h) => {
+        setReporting(h.currency, h.language);
+        setHealth(h);
+      },
+      () => setHealth(null),
+    );
   }, []);
   return (
     <aside className="sticky top-0 flex h-screen w-64 shrink-0 flex-col bg-ink text-zinc-300">

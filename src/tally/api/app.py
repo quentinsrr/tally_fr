@@ -102,6 +102,8 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
             "tables": len(svc.catalog.tables),
             "views": len(svc.catalog.views),
             "company": svc.layer.company,
+            "currency": svc.layer.reporting.currency,
+            "language": svc.layer.reporting.language,
         }
 
     # ---- asking ---------------------------------------------------------------------------------------------

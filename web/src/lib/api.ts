@@ -77,6 +77,8 @@ export type Health = {
   tables: number;
   views: number;
   company: string;
+  currency?: string;
+  language?: string;
 };
 
 export type Saved = { id: number; question: string; description: string; category: string };
