@@ -256,3 +256,9 @@ def test_fetch_first_within_the_cap_is_kept() -> None:
     assert kept.ok and kept.limit_applied is None and "5" in kept.sql
     capped = validator.validate("SELECT name FROM products FETCH FIRST 5000 ROWS ONLY")
     assert capped.ok and capped.limit_applied == 100
+
+
+def test_unknown_column_feedback_lists_the_real_columns(validator: SQLValidator) -> None:
+    result = validator.validate("SELECT order_total FROM orders")
+    message = next(v.message for v in result.violations if v.code == "unknown_column")
+    assert "Available columns: orders:" in message and "customer_id" in message

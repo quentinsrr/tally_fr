@@ -535,6 +535,16 @@ class SQLValidator:
                 used.append(display)
         result.functions = used
 
+    def _columns_hint(self, tree: exp.Expression, limit: int = 40) -> str:
+        """The real columns of the tables the query reads, so the correction is not another guess."""
+        lines = []
+        for name in dict.fromkeys(t.name.lower() for t in tree.find_all(exp.Table)):
+            columns = list(self.schema.get(name, {}))
+            if columns:
+                more = f", ... ({len(columns) - limit} more)" if len(columns) > limit else ""
+                lines.append(f"{name}: {', '.join(columns[:limit])}{more}")
+        return ". Available columns: " + "; ".join(lines) if lines else ""
+
     def _check_columns(self, tree: exp.Expression, result: ValidationResult) -> None:
         explicit = {ident.name.lower() for ident in tree.find_all(exp.Identifier)}
         try:
@@ -547,7 +557,7 @@ class SQLValidator:
                 identify=False,
             )
         except OptimizeError as exc:
-            message = str(exc).split(". Line:")[0]
+            message = str(exc).split(". Line:")[0] + self._columns_hint(tree)
             result.violations.append(Violation("unknown_column", message, hard=False))
             return
         except Exception as exc:
