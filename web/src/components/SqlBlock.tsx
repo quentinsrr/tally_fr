@@ -56,7 +56,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
         <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">SQL</span>
         {views.length > 0 && (
           <span className="text-[11px] text-zinc-500">
-            uses semantic view{views.length > 1 ? "s" : ""}{" "}
+            vue{views.length > 1 ? "s" : ""} sémantique{views.length > 1 ? "s" : ""}{" "}
             {views.map((v) => (
               <code key={v} className="rounded bg-tally-soft px-1 text-tally">{v}</code>
             ))}
@@ -69,7 +69,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
               onClick={() => setExplain((v) => !v)}
               className={cn("rounded px-2 py-0.5 text-[12px] font-medium", explain ? "bg-ink text-white" : "text-zinc-600 hover:bg-zinc-200/70")}
             >
-              Explain
+              Expliquer
             </button>
           )}
           {expandedSql && expandedSql !== sql && (
@@ -78,7 +78,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
               onClick={() => setExpanded((v) => !v)}
               className={cn("rounded px-2 py-0.5 text-[12px] font-medium", expanded ? "bg-ink text-white" : "text-zinc-600 hover:bg-zinc-200/70")}
             >
-              {expanded ? "As written" : "As executed"}
+              {expanded ? "Tel qu'écrit" : "Tel qu'exécuté"}
             </button>
           )}
           <button
@@ -90,7 +90,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
             }}
             className="rounded px-2 py-0.5 text-[12px] font-medium text-zinc-600 hover:bg-zinc-200/70"
           >
-            {copied ? "Copied" : "Copy"}
+            {copied ? "Copié" : "Copier"}
           </button>
         </div>
       </div>

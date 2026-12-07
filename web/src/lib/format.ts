@@ -61,5 +61,5 @@ export function ms(value: number | null | undefined): string {
 }
 
 export function shortModel(label: string): string {
-  return label.replace(/^openrouter\//, "").replace(/^fake\/demo$/, "offline demo model");
+  return label.replace(/^openrouter\//, "").replace(/^fake\/demo$/, "modèle de démo hors ligne");
 }

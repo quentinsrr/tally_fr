@@ -2,18 +2,18 @@ import type { Step } from "@/lib/api";
 import { cn, ms } from "@/lib/format";
 
 const LABELS: Record<string, string> = {
-  retrieval: "Schema",
+  retrieval: "Schéma",
   sql: "SQL",
   validation: "Validation",
-  cost: "Cost guard",
-  execution: "Run",
-  result: "Result",
-  chart: "Chart",
-  answer: "Answer",
-  correction: "Retry",
-  clarification: "Clarify",
-  blocked: "Blocked",
-  error: "Error",
+  cost: "Coût",
+  execution: "Exécution",
+  result: "Résultat",
+  chart: "Graphique",
+  answer: "Réponse",
+  correction: "Correction",
+  clarification: "Précision",
+  blocked: "Bloqué",
+  error: "Erreur",
 };
 
 function tone(step: Step): string {
@@ -21,10 +21,10 @@ function tone(step: Step): string {
     step.kind === "blocked" ||
     step.kind === "error" ||
     (step.kind === "validation" && step.detail.ok === false) ||
-    (step.kind === "cost" && step.title.includes("expensive")) ||
-    (step.kind === "execution" && step.title.includes("fail"));
+    (step.kind === "cost" && /expensive|coûteuse/.test(step.title)) ||
+    (step.kind === "execution" && /fail|échou|refusé/.test(step.title));
   if (failed) return "border-red-200 bg-red-50 text-red-800";
-  if (step.kind === "correction" || (step.kind === "sql" && step.title.includes("corrected"))) return "border-amber-200 bg-amber-50 text-amber-800";
+  if (step.kind === "correction" || (step.kind === "sql" && /corrected|corrigé/.test(step.title))) return "border-amber-200 bg-amber-50 text-amber-800";
   if (step.kind === "clarification") return "border-amber-200 bg-amber-50 text-amber-800";
   return "border-line bg-white text-zinc-700";
 }
@@ -45,7 +45,7 @@ export function StepTimeline({ steps, running }: { steps: Step[]; running: boole
       ))}
       {running && (
         <li className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-zinc-300 px-2.5 py-0.5 text-[12px] text-zinc-500">
-          <span className="size-1.5 animate-pulse rounded-full bg-tally" /> working
+          <span className="size-1.5 animate-pulse rounded-full bg-tally" /> en cours
         </li>
       )}
     </ol>

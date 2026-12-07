@@ -9,10 +9,10 @@ import { cn, setReporting, shortModel } from "@/lib/format";
 import { AskIcon, AuditIcon, EvalIcon, LogoMark, SchemaIcon, ShieldIcon } from "./icons";
 
 const NAV = [
-  { href: "/", label: "Ask", icon: AskIcon },
-  { href: "/schema", label: "Schema & semantic layer", icon: SchemaIcon },
-  { href: "/eval", label: "Evaluation", icon: EvalIcon },
-  { href: "/audit", label: "Audit log", icon: AuditIcon },
+  { href: "/", label: "Demander", icon: AskIcon },
+  { href: "/schema", label: "Schéma et couche sémantique", icon: SchemaIcon },
+  { href: "/eval", label: "Évaluation", icon: EvalIcon },
+  { href: "/audit", label: "Journal d'audit", icon: AuditIcon },
 ];
 
 export function Sidebar() {
@@ -35,7 +35,7 @@ export function Sidebar() {
         </span>
         <span>
           <span className="block text-[18px] font-semibold tracking-tight text-white">Tally</span>
-          <span className="block text-[11px] text-zinc-500">questions in, checked SQL out</span>
+          <span className="block text-[11px] text-zinc-500">des questions, du SQL vérifié</span>
         </span>
       </Link>
       <nav className="flex flex-col gap-0.5 px-3">
@@ -57,27 +57,27 @@ export function Sidebar() {
         {health ? (
           <>
             <div>
-              <div className="text-zinc-500">Database</div>
+              <div className="text-zinc-500">Base</div>
               <div className="font-medium text-zinc-200">
-                {health.company || "your database"} · {health.tables} tables, {health.views} views
+                {health.company || "votre base"} · {health.tables} tables, {health.views} vues
               </div>
             </div>
             <div>
-              <div className="text-zinc-500">Model</div>
+              <div className="text-zinc-500">Modèle</div>
               <div className="font-medium break-all text-zinc-200">{shortModel(health.model)}</div>
             </div>
             <div className="flex flex-wrap gap-1.5">
               <span className="inline-flex items-center gap-1 rounded bg-emerald-400/10 px-1.5 py-0.5 text-emerald-300">
-                <ShieldIcon width={12} height={12} /> read-only
+                <ShieldIcon width={12} height={12} /> lecture seule
               </span>
               {health.free_only && health.provider === "openrouter" && (
-                <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-300">free models only</span>
+                <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-300">modèles gratuits seulement</span>
               )}
-              <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-300">today {health.today}</span>
+              <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-300">aujourd’hui : {health.today}</span>
             </div>
           </>
         ) : (
-          <div className="text-zinc-500">API not reachable</div>
+          <div className="text-zinc-500">API injoignable</div>
         )}
       </div>
     </aside>

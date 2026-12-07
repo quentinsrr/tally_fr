@@ -30,9 +30,9 @@ export function ResultTable({ columns, rows, rowCount, truncated }: { columns: s
         </table>
       </div>
       <div className="border-t border-line px-3 py-1.5 text-[11.5px] text-zinc-500">
-        {rowCount.toLocaleString()} row{rowCount === 1 ? "" : "s"}
-        {rowCount > shown.length && `, first ${shown.length} shown`}
-        {truncated && " · capped by the row limit"}
+        {rowCount.toLocaleString("fr-FR")} ligne{rowCount > 1 ? "s" : ""}
+        {rowCount > shown.length && `, ${shown.length} premières affichées`}
+        {truncated && " · tronqué par la limite de lignes"}
       </div>
     </div>
   );

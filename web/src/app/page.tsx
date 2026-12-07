@@ -46,7 +46,7 @@ function Chat() {
         update((turn) => ({ ...turn, result }));
         setConversationId(result.conversation_id);
       } catch (error) {
-        update((turn) => ({ ...turn, error: `Request failed: ${error instanceof Error ? error.message : String(error)}` }));
+        update((turn) => ({ ...turn, error: `La requête a échoué : ${error instanceof Error ? error.message : String(error)}` }));
       } finally {
         setBusy(false);
       }
@@ -93,13 +93,13 @@ function Chat() {
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-line bg-paper/90 px-8 py-4 backdrop-blur">
           <div>
-            <h1 className="text-[17px] font-semibold tracking-tight">Ask the data</h1>
-            <p className="text-[12.5px] text-zinc-500">Plain-English questions, answered with checked, read-only SQL. Follow-ups keep the context.</p>
+            <h1 className="text-[17px] font-semibold tracking-tight">Interroger les données</h1>
+            <p className="text-[12.5px] text-zinc-500">Questions en langage courant, réponses par un SQL vérifié en lecture seule. Les questions de suite gardent le contexte.</p>
           </div>
           {turns.length > 0 && (
             <button type="button" disabled={busy} onClick={() => { setTurns([]); setConversationId(null); }}
               className="ml-auto rounded-md border border-line bg-white px-3 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:border-zinc-400 disabled:opacity-50">
-              New conversation
+              Nouvelle conversation
             </button>
           )}
         </header>
@@ -107,11 +107,11 @@ function Chat() {
         <div className="flex-1 space-y-10 px-8 py-8">
           {turns.length === 0 && (
             <div className="max-w-3xl">
-              <div className="flex items-center gap-2 text-[13px] font-medium text-tally"><SparkIcon width={16} height={16} /> {company ? `${company} database` : "Your database"}</div>
-              <h2 className="mt-2 text-[26px] leading-tight font-semibold tracking-tight">What do you want to know?</h2>
+              <div className="flex items-center gap-2 text-[13px] font-medium text-tally"><SparkIcon width={16} height={16} /> {company ? `Base ${company}` : "Votre base"}</div>
+              <h2 className="mt-2 text-[26px] leading-tight font-semibold tracking-tight">Que voulez-vous savoir ?</h2>
               <p className="mt-2 max-w-2xl text-[14.5px] leading-relaxed text-zinc-600">
-                Tally finds the relevant tables, writes SQL, checks that it can only read (no writes, no personal data, no runaway joins),
-                runs it as a read-only database role, fixes its own mistakes, and answers with numbers taken from the result.
+                Tally trouve les tables utiles, écrit le SQL, vérifie qu’il ne peut que lire (aucune écriture, aucune donnée personnelle, aucune
+                jointure qui s’emballe), l’exécute avec un compte en lecture seule, corrige ses erreurs et répond avec les chiffres du résultat.
               </p>
               <div className="mt-6 grid gap-2 sm:grid-cols-2">
                 {saved.slice(0, 8).map((s) => (
@@ -133,18 +133,18 @@ function Chat() {
         <form onSubmit={(e) => { e.preventDefault(); ask(input); }} className="sticky bottom-0 border-t border-line bg-paper/95 px-8 py-4 backdrop-blur">
           <div className="flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 shadow-sm focus-within:border-zinc-500">
             <input value={input} onChange={(e) => setInput(e.target.value)} disabled={busy}
-              placeholder={turns.length ? "Ask a follow-up, e.g. “now by month” or “only EU”" : "e.g. What was net revenue by region last calendar quarter vs the one before?"}
+              placeholder={turns.length ? "Question de suite, ex. « maintenant par mois » ou « seulement l'Europe »" : "ex. Chiffre d'affaires par mois en 2026"}
               className="min-w-0 flex-1 bg-transparent py-1.5 text-[14.5px] outline-none placeholder:text-zinc-400" />
             <button type="submit" disabled={busy || !input.trim()}
               className={cn("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium text-white", busy || !input.trim() ? "bg-zinc-300" : "bg-ink hover:bg-ink-soft")}>
-              {busy ? "Working…" : "Ask"} <SendIcon width={14} height={14} />
+              {busy ? "En cours…" : "Demander"} <SendIcon width={14} height={14} />
             </button>
           </div>
         </form>
       </section>
 
       <aside className="hidden w-72 shrink-0 border-l border-line bg-white/40 px-5 py-6 xl:block">
-        <h3 className="text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Questions library</h3>
+        <h3 className="text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Questions enregistrées</h3>
         <ul className="mt-3 space-y-1">
           {saved.map((s) => (
             <li key={s.id} className="group flex items-start gap-1">
@@ -153,7 +153,7 @@ function Chat() {
                 {s.question}
                 {s.category && <span className="ml-1 text-[11px] text-zinc-400">· {s.category}</span>}
               </button>
-              <button type="button" title="Remove" onClick={() => { void api.deleteSaved(s.id).then(loadSaved); }}
+              <button type="button" title="Retirer" onClick={() => { void api.deleteSaved(s.id).then(loadSaved); }}
                 className="invisible mt-1 rounded px-1 text-[12px] text-zinc-400 group-hover:visible hover:text-red-600">×</button>
             </li>
           ))}

@@ -1,0 +1,46 @@
+# Couche sémantique en français pour le petit schéma Oracle de test TALLY_TEST (créé par tests/test_oracle.py).
+# Sert au profil .env.banc : ./tally.sh demarrer. Montre comment décrire en français un schéma aux noms anglais.
+version: 1
+company: Boutique de test (Oracle)
+dialect: oracle
+reporting:
+  timezone: UTC
+  currency: EUR
+  language: fr
+rules:
+  - Le chiffre d'affaires ne compte que les commandes au statut PAID (payées).
+  - Les commandes au statut CANCELLED sont annulées.
+synonyms:
+  revenue: [chiffre d'affaires, CA, ventes, recettes]
+  orders: [commande, commandes, achat, achats]
+  customers: [client, clients, acheteur, acheteurs]
+  regions: [région, régions, zone, zones]
+  amount: [montant, valeur, total]
+tables:
+  customers:
+    description: Un client par ligne, rattaché à une région.
+    columns:
+      email: {description: E-mail du client, pii: true}
+  orders:
+    description: Une commande par ligne (statut PAID, CANCELLED…), avec son montant en EUR et sa date.
+  regions:
+    description: Les régions commerciales (code EU, NA…).
+semantic_views:
+  paid_orders:
+    description: Commandes payées, avec le code de la région du client.
+    synonyms: [commandes payées, ventes payées]
+    columns:
+      order_id: Identifiant de la commande
+      region_code: Code de la région
+      ordered_at: Date de la commande
+      amount: Montant en EUR
+    sql: |
+      SELECT o.id AS order_id, r.code AS region_code, o.ordered_at, o.amount
+      FROM orders o JOIN customers c ON c.id = o.customer_id JOIN regions r ON r.id = c.region_id
+      WHERE o.status = 'PAID'
+metrics:
+  revenue:
+    description: Chiffre d'affaires = somme des montants des commandes payées.
+    synonyms: [chiffre d'affaires, CA]
+    view: paid_orders
+    sql: SUM(amount)

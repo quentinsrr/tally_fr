@@ -23,6 +23,7 @@ from tally.agent.clarify import (
     match_option,
     pending_ambiguities,
 )
+from tally.agent.i18n import translate_title
 from tally.agent.prompts import (
     ANSWER_SYSTEM,
     DIALECT_NAMES,
@@ -184,7 +185,7 @@ class Agent:
         result = AgentResult(
             conversation_id=cid, question=question.strip(), asked=question.strip(), model=self.llm.label
         )
-        sink = _Sink(result, emit)
+        sink = _Sink(result, emit, self._language())
         resolved: dict[str, str] = {}
         for turn in turns:
             resolved.update(turn.resolved)
@@ -638,6 +639,8 @@ class Agent:
     def _retrieval_title(context: RetrievedContext) -> str:
         if context.mode == "full":
             return f"Full schema ({len(context.tables)} tables, {len(context.views)} views)"
+        if context.mode == "fallback":
+            return f"Nothing matched: {len(context.tables)} tables, {len(context.views)} views given"
         names = [*context.views, *context.tables]
         return "Found " + ", ".join(names[:6]) + (" ..." if len(names) > 6 else "")
 
@@ -698,14 +701,15 @@ def _dimension_names(catalog: Catalog) -> set[str]:
 
 
 class _Sink:
-    def __init__(self, result: AgentResult, emit: Emit | None) -> None:
+    def __init__(self, result: AgentResult, emit: Emit | None, language: str = "en") -> None:
         self.result = result
         self._emit = emit
+        self.language = language
         self.prompts: dict[str, list[Message]] = {}
 
     def step(self, kind: str, title: str, detail: dict[str, Any] | None = None, started: float | None = None) -> None:
         ms = round((time.monotonic() - started) * 1000, 1) if started is not None else 0.0
-        step = Step(kind=kind, title=title, detail=detail or {}, ms=ms)
+        step = Step(kind=kind, title=translate_title(title, self.language), detail=detail or {}, ms=ms)
         self.result.steps.append(step)
         self.emit("step", asdict(step))
 

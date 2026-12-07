@@ -90,9 +90,10 @@ demarrer() {
   if en_marche web; then ok "interface déjà lancée"
   else
     port_pris "$PORT_WEB" && echec "le port $PORT_WEB est déjà pris (./tally.sh arreter, ou TALLY_PORT_WEB=…)"
-    (cd "$RACINE/web" && NEXT_PUBLIC_API_URL="http://127.0.0.1:$PORT_API" \
-      setsid npx --no-install next dev --hostname 127.0.0.1 --port "$PORT_WEB" >"$RUN/web.log" 2>&1 < /dev/null &
-      echo $! >"$RUN/web.pid")
+    # setsid : le serveur web et ses processus enfants forment un groupe qu'arreter supprime d'un coup.
+    NEXT_PUBLIC_API_URL="http://127.0.0.1:$PORT_API" setsid bash -c 'cd "$1" && exec npx --no-install next dev \
+      --hostname 127.0.0.1 --port "$2"' _ "$RACINE/web" "$PORT_WEB" >"$RUN/web.log" 2>&1 < /dev/null &
+    echo $! >"$RUN/web.pid"
     for _ in $(seq 60); do curl -sf -o /dev/null "http://127.0.0.1:$PORT_WEB" && break; sleep 1
       en_marche web || { tail -20 "$RUN/web.log" >&2; echec "l'interface s'est arrêtée (journal ci-dessus)"; }; done
     curl -sf -o /dev/null "http://127.0.0.1:$PORT_WEB" || echec "l'interface ne répond pas (voir $RUN/web.log)"
@@ -104,12 +105,17 @@ demarrer() {
 }
 
 arreter() {
-  local nom
+  local nom port
   for nom in web api; do
     if en_marche "$nom"; then kill -- "-$(cat "$RUN/$nom.pid")" 2>/dev/null || kill "$(cat "$RUN/$nom.pid")"; ok "$nom arrêté"
     else info "$nom ne tournait pas"; fi
     rm -f "$RUN/$nom.pid"
   done
+  for port in "$PORT_WEB" "$PORT_API"; do
+    for _ in $(seq 20); do port_pris "$port" || break; sleep 0.5; done
+    port_pris "$port" && info "le port $port est encore pris par un autre programme : $(ss -ltnpH "sport = :$port" | grep -o 'users:.*')"
+  done
+  return 0
 }
 
 etat() {

@@ -274,6 +274,6 @@ export async function askStream(
       index = buffer.indexOf("\n\n");
     }
   }
-  if (!done) throw new Error("the stream ended without a result");
+  if (!done) throw new Error("le flux s'est terminé sans résultat");
   return done;
 }

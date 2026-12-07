@@ -157,3 +157,16 @@ def test_benchmark_template_loads() -> None:
     items = load_benchmark(ROOT / "configs" / "benchmark.template.yaml")
     assert {i.expect for i in items} == {"answer", "clarify", "block"}
     assert any(i.follow_up_of for i in items) and any(i.order_matters for i in items)
+
+
+def test_step_titles_are_translated_for_a_french_layer() -> None:
+    from tally.agent.i18n import translate_title
+
+    assert translate_title("SQL corrected (attempt 2)", "fr") == "SQL corrigé (essai 2)"
+    assert translate_title("12 rows in 35 ms", "fr") == "12 lignes en 35 ms"
+    assert translate_title("1 rows in 3 ms", "fr") == "1 ligne en 3 ms"
+    assert translate_title("Blocked by the cost guard", "fr") == "Bloqué par le contrôle du coût"
+    assert translate_title("Found paid_orders, orders", "fr") == "Trouvé : paid_orders, orders"
+    assert translate_title("Chart: bar", "fr") == "Graphique : barres"
+    assert translate_title("Validation passed", "en") == "Validation passed"
+    assert translate_title("Something new", "fr") == "Something new"
