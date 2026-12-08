@@ -5,13 +5,35 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useSession } from "@/components/Session";
-import { api, type ExposedTable } from "@/lib/api";
+import { api, type ExposedTable, type TableChange } from "@/lib/api";
 import { cn } from "@/lib/format";
 
-type Draft = Record<string, { allowed: boolean; pii: Set<string> }>;
+type TableDraft = { allowed: boolean; pii: Set<string>; description: string; synonyms: string; columns: Record<string, string> };
+type Draft = Record<string, TableDraft>;
+
+const words = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
 
 function draftOf(tables: ExposedTable[]): Draft {
-  return Object.fromEntries(tables.map((t) => [t.name, { allowed: t.allowed, pii: new Set(t.columns.filter((c) => c.pii).map((c) => c.name)) }]));
+  return Object.fromEntries(tables.map((t) => [t.name, {
+    allowed: t.allowed,
+    pii: new Set(t.columns.filter((c) => c.pii).map((c) => c.name)),
+    description: t.description,
+    synonyms: t.synonyms.join(", "),
+    columns: Object.fromEntries(t.columns.map((c) => [c.name, c.description])),
+  }]));
+}
+
+/** What changed in one table, as the API expects it (null = nothing). */
+function changeOf(a: TableDraft, b: TableDraft): TableChange | null {
+  const piiChanged = a.pii.size !== b.pii.size || [...a.pii].some((c) => !b.pii.has(c));
+  const described = Object.fromEntries(Object.entries(b.columns).filter(([c, v]) => v.trim() !== (a.columns[c] ?? "").trim()));
+  const change: TableChange = { allowed: b.allowed, pii: [...b.pii] };
+  if (b.description.trim() !== a.description.trim()) change.description = b.description;
+  if (words(b.synonyms).join(",") !== words(a.synonyms).join(",")) change.synonyms = words(b.synonyms);
+  if (Object.keys(described).length) change.column_descriptions = described;
+  const touched = a.allowed !== b.allowed || piiChanged || change.description !== undefined || change.synonyms !== undefined
+    || change.column_descriptions !== undefined;
+  return touched ? change : null;
 }
 
 export default function TablesPage() {
@@ -36,12 +58,12 @@ export default function TablesPage() {
   const changed = useMemo(() => {
     if (!tables) return [];
     const initial = draftOf(tables);
-    return tables.map((t) => t.name).filter((n) => {
-      const a = initial[n], b = draft[n];
-      return !!b && (a.allowed !== b.allowed || a.pii.size !== b.pii.size || [...a.pii].some((c) => !b.pii.has(c)));
-    });
+    return tables.map((t) => t.name).filter((n) => !!draft[n] && changeOf(initial[n], draft[n]) !== null);
   }, [tables, draft]);
 
+  const edit = (table: string, patch: Partial<TableDraft>) => setDraft((d) => ({ ...d, [table]: { ...d[table], ...patch } }));
+  const editColumn = (table: string, column: string, text: string) =>
+    setDraft((d) => ({ ...d, [table]: { ...d[table], columns: { ...d[table].columns, [column]: text } } }));
   const toggleTable = (table: string) => setDraft((d) => ({ ...d, [table]: { ...d[table], allowed: !d[table].allowed } }));
   const toggleColumn = (table: string, column: string) => setDraft((d) => {
     const pii = new Set(d[table].pii);
@@ -62,7 +84,8 @@ export default function TablesPage() {
     setBusy(true);
     setMessage(null);
     try {
-      const body = Object.fromEntries(changed.map((n) => [n, { allowed: draft[n].allowed, pii: [...draft[n].pii] }]));
+      const initial = draftOf(tables ?? []);
+      const body = Object.fromEntries(changed.map((n) => [n, changeOf(initial[n], draft[n]) as TableChange]));
       const result = await api.saveTables(id, body);
       if (result.saved) {
         setMessage({ ok: true, text: `${changed.length} table${changed.length > 1 ? "s" : ""} mise${changed.length > 1 ? "s" : ""} à jour. Les prochaines questions en tiennent compte.` });
@@ -86,10 +109,14 @@ export default function TablesPage() {
     <div className="space-y-5 px-8 py-6">
       <header>
         <Link href="/bases" className="text-[12px] text-zinc-500 hover:text-zinc-800">← Bases de données</Link>
-        <h1 className="mt-1 text-[17px] font-semibold tracking-tight">Tables de « {name} »</h1>
+        <div className="mt-1 flex items-baseline gap-3">
+          <h1 className="text-[17px] font-semibold tracking-tight">Tables de « {name} »</h1>
+          <Link href={`/bases/${id}/couche`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">Couche sémantique complète (YAML, versions)</Link>
+        </div>
         <p className="max-w-3xl text-[12.5px] text-zinc-500">
           Décochez une table pour la retirer des questions. Cochez « donnée personnelle » sur une colonne pour que toute requête
-          qui la lit soit refusée. Les colonnes sur lesquelles le compte n’a pas de droit SELECT n’apparaissent pas : elles sont
+          qui la lit soit refusée. Dépliez une table pour la décrire : description, synonymes (les mots des utilisateurs) et
+          sens des colonnes aident le modèle à choisir les bonnes tables. Les colonnes sur lesquelles le compte n’a pas de droit SELECT n’apparaissent pas : elles sont
           déjà inaccessibles.
         </p>
       </header>
@@ -127,12 +154,28 @@ export default function TablesPage() {
                     <button type="button" onClick={() => setOpen(open === t.name ? null : t.name)} className="flex min-w-0 flex-1 items-baseline gap-2 text-left">
                       <span className="font-mono text-[13px] font-semibold">{t.name}</span>
                       <span className="text-[11.5px] text-zinc-500">{t.row_count.toLocaleString("fr-FR")} lignes · {t.columns.length} colonnes</span>
-                      {t.description && <span className="truncate text-[12px] text-zinc-500">— {t.description}</span>}
+                      {(d?.description || t.comment) && <span className="truncate text-[12px] text-zinc-500">— {d?.description || t.comment}</span>}
                     </button>
                     {pii > 0 && <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700">{pii} perso.</span>}
                     {suspect > 0 && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">{suspect} à vérifier</span>}
                     <span className="text-[11px] text-zinc-400">{open === t.name ? "▲" : "▼"}</span>
                   </div>
+                  {open === t.name && d && (
+                    <div className="grid gap-2 border-t border-line bg-zinc-50/60 px-4 py-3 pl-11 text-[12.5px] md:grid-cols-2">
+                      <label className="grid gap-1">
+                        <span className="text-zinc-500">Description</span>
+                        <textarea rows={2} value={d.description} placeholder={t.comment || "Ce que contient la table, une ligne = …"}
+                          onChange={(e) => edit(t.name, { description: e.target.value })}
+                          className="rounded-md border border-zinc-300 bg-white px-2 py-1" />
+                      </label>
+                      <label className="grid gap-1">
+                        <span className="text-zinc-500">Synonymes (séparés par des virgules)</span>
+                        <input value={d.synonyms} placeholder="séjours, hospitalisations, passages"
+                          onChange={(e) => edit(t.name, { synonyms: e.target.value })}
+                          className="rounded-md border border-zinc-300 bg-white px-2 py-1" />
+                      </label>
+                    </div>
+                  )}
                   {open === t.name && (
                     <table className="w-full border-t border-line text-[12.5px]">
                       <tbody>
@@ -140,7 +183,12 @@ export default function TablesPage() {
                           <tr key={c.name} className={cn("border-t border-line first:border-0", d?.pii.has(c.name) && "bg-red-50/40")}>
                             <td className="w-1/3 px-4 py-1.5 pl-11 font-mono">{c.name}{c.primary_key && <span className="ml-1 text-amber-600">🔑</span>}</td>
                             <td className="px-3 py-1.5 text-zinc-500">{c.type}</td>
-                            <td className="px-3 py-1.5">{c.suggested && !d?.pii.has(c.name) && <span className="text-[11.5px] text-amber-800">nom de colonne suspect</span>}</td>
+                            <td className="px-3 py-1.5">
+                              <input value={d?.columns[c.name] ?? ""} placeholder={c.comment || "description"}
+                                onChange={(e) => editColumn(t.name, c.name, e.target.value)}
+                                className="w-full rounded border border-transparent bg-transparent px-1.5 py-0.5 hover:border-zinc-300 focus:border-zinc-400 focus:bg-white" />
+                              {c.suggested && !d?.pii.has(c.name) && <span className="text-[11.5px] text-amber-800">nom de colonne suspect</span>}
+                            </td>
                             <td className="px-4 py-1.5 text-right">
                               <label className="inline-flex items-center gap-1.5">
                                 <input type="checkbox" checked={!!d?.pii.has(c.name)} onChange={() => toggleColumn(t.name, c.name)} />

@@ -1,5 +1,6 @@
 """Changes made from the web UI to a connection's semantic layer: which tables are exposed, which columns hold
-personal data. The layer stays a YAML document (exportable, importable); editing it here rewrites it without comments.
+personal data, and the descriptions and synonyms the model reads. The layer stays a YAML document (exportable,
+importable); editing it here rewrites it without comments.
 """
 
 from __future__ import annotations
@@ -40,13 +41,17 @@ def exposure(catalog: Catalog, layer: SemanticLayer) -> list[dict[str, Any]]:
                     "pii": marked,
                     "granted": not (column.pii and not marked),
                     "suggested": likely_pii(name, column.name),
+                    "description": column_meta.description if column_meta else "",
+                    "comment": column.description if not (column_meta and column_meta.description) else "",
                 }
             )
         items.append(
             {
                 "name": name,
                 "row_count": info.row_count,
-                "description": meta.description or info.description,
+                "description": meta.description,
+                "comment": "" if meta.description else info.description,
+                "synonyms": list(meta.synonyms),
                 "allowed": meta.allowed,
                 "columns": columns,
             }
@@ -55,7 +60,9 @@ def exposure(catalog: Catalog, layer: SemanticLayer) -> list[dict[str, Any]]:
 
 
 def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
-    """Write {table: {"allowed": bool, "pii": [columns]}} into the layer, keeping everything else.
+    """Write {table: {"allowed": bool, "pii": [columns], "description": str, "synonyms": [str],
+    "column_descriptions": {column: str}}} into the layer, keeping everything else. A missing or None key leaves that
+    part unchanged; an empty description removes it.
 
     A table back to the defaults (allowed, no PII, nothing else described) disappears from `tables:`."""
     data: dict[str, Any] = (yaml.safe_load(layer_yaml) if layer_yaml.strip() else None) or {"version": 1}
@@ -67,16 +74,27 @@ def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
             for name, value in (entry.get("columns") or {}).items()
         }
         pii = set(change.get("pii", []))
-        for name in set(columns) | pii:
+        described: dict[str, str] = change.get("column_descriptions") or {}
+        for name in set(columns) | pii | set(described):
             column = columns.setdefault(name, {})
             if name in pii:
                 column["pii"] = True
             else:
                 column.pop("pii", None)
+            if name in described:
+                _set_text(column, "description", described[name])
             if not column:
                 columns.pop(name)
             elif set(column) == {"description"}:
                 columns[name] = column["description"]  # the shorthand the files use
+        if change.get("description") is not None:
+            _set_text(entry, "description", change["description"])
+        if change.get("synonyms") is not None:
+            synonyms = list(dict.fromkeys(s.strip() for s in change["synonyms"] if s.strip()))
+            if synonyms:
+                entry["synonyms"] = synonyms
+            else:
+                entry.pop("synonyms", None)
         if columns:
             entry["columns"] = columns
         else:
@@ -96,3 +114,11 @@ def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
     text = yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=110)
     parse_semantic_layer(text)  # still a valid layer
     return text
+
+
+def _set_text(entry: dict[str, Any], key: str, value: str) -> None:
+    value = " ".join(value.split())
+    if value:
+        entry[key] = value
+    else:
+        entry.pop(key, None)

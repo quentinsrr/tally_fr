@@ -47,6 +47,32 @@ def test_apply_exposure_keeps_the_rest_of_the_layer() -> None:
     }
 
 
+def test_descriptions_and_synonyms_are_written_and_removed() -> None:
+    text = apply_exposure(
+        LAYER,
+        {
+            "customers": {
+                "description": "  Les clients\n qui achètent. ",
+                "synonyms": ["clients", "acheteurs", "clients", " "],
+                "column_descriptions": {"name": "Nom complet", "email": "", "country_code": "Pays (ISO)"},
+                "pii": ["email"],
+            },
+            "orders": {"description": "Commandes", "synonyms": []},
+        },
+    )
+    data = yaml.safe_load(text)
+    customers = data["tables"]["customers"]
+    assert customers["description"] == "Les clients qui achètent."
+    assert customers["synonyms"] == ["clients", "acheteurs"]
+    assert customers["columns"] == {"email": {"pii": True}, "name": "Nom complet", "country_code": "Pays (ISO)"}
+    assert data["tables"]["orders"] == {"description": "Commandes"}
+    # None / missing = unchanged; empty = removed.
+    again = yaml.safe_load(apply_exposure(text, {"customers": {"pii": ["email"], "description": None}}))
+    assert again["tables"]["customers"]["description"] == "Les clients qui achètent."
+    cleared = yaml.safe_load(apply_exposure(text, {"orders": {"description": ""}}))
+    assert "orders" not in cleared["tables"]
+
+
 @pytest.fixture
 def client(seeded: Settings, tmp_path: Path) -> Iterator[TestClient]:
     settings = make_settings(instance_dir=tmp_path / "instance", seed_demo=False)
@@ -86,3 +112,35 @@ def test_hidden_tables_and_marked_columns_are_refused(client: TestClient) -> Non
     view_table = next(iter(sorted(t for t in ("orders", "order_items", "refunds") if t in listed)))
     refused = client.put("/api/connections/lumora/tables", json={"tables": {view_table: {"allowed": False}}}).json()
     assert refused["saved"] is False and any(f"hidden table {view_table}" in p for p in refused["problems"])
+
+
+@pytest.mark.db
+def test_layer_versions_dry_run_and_restore(client: TestClient) -> None:
+    base = "/api/connections/lumora/layer"
+    first = client.get(f"{base}/versions").json()["versions"]
+    assert [v["source"] for v in first] == ["editor"] and first[0]["author"] == "admin"
+    original = client.get(base).json()["yaml"]
+
+    checked = client.put(base, json={"yaml": original + "\njoins: [[orders.nope, customers.id]]\n", "dry_run": True})
+    assert checked.json()["saved"] is False and checked.json()["problems"]
+    fine = client.put(base, json={"yaml": original, "dry_run": True}).json()
+    assert fine == {"ok": True, "saved": False, "problems": []}
+    assert len(client.get(f"{base}/versions").json()["versions"]) == 1  # a check saves nothing
+
+    body = {"tables": {"customers": {"description": "Les clients", "synonyms": ["acheteurs"]}}}
+    assert client.put("/api/connections/lumora/tables", json=body).json()["saved"]
+    tables = {t["name"]: t for t in client.get("/api/connections/lumora/tables").json()["tables"]}
+    assert tables["customers"]["description"] == "Les clients" and tables["customers"]["synonyms"] == ["acheteurs"]
+    versions = client.get(f"{base}/versions").json()["versions"]
+    assert [v["source"] for v in versions] == ["tables", "editor"] and versions[0]["lines"] > 10
+
+    restored = client.post(f"{base}/versions/{versions[1]['id']}/restore", json={}).json()
+    assert restored["saved"] is True and client.get(base).json()["yaml"] == original
+    assert client.get(f"{base}/versions").json()["versions"][0]["source"] == f"restore:{versions[1]['id']}"
+    assert client.get(f"{base}/versions/{versions[0]['id']}").json()["yaml"] != original
+    assert client.get(f"{base}/versions/99999").status_code == 404
+    # Saving the same text again adds no version.
+    count = len(client.get(f"{base}/versions").json()["versions"])
+    client.put(base, json={"yaml": original})
+    assert len(client.get(f"{base}/versions").json()["versions"]) == count
+    assert client.delete("/api/connections/lumora").status_code == 204  # versions go with the connection

@@ -292,8 +292,13 @@ export type ConnectionForm = { id: string; name: string; dialect: "oracle" | "po
   database: string; username: string; password: string; data_schema: string; extra_schemas: string };
 export type ConnectionTest = { ok: boolean; error?: string; tables?: string[]; views?: string[]; write_rights?: string[];
   warnings?: string[] };
-export type ExposedColumn = { name: string; type: string; primary_key: boolean; pii: boolean; granted: boolean; suggested: boolean };
-export type ExposedTable = { name: string; row_count: number; description: string; allowed: boolean; columns: ExposedColumn[] };
+export type ExposedColumn = { name: string; type: string; primary_key: boolean; pii: boolean; granted: boolean; suggested: boolean;
+  description: string; comment: string };
+export type ExposedTable = { name: string; row_count: number; description: string; comment: string; synonyms: string[];
+  allowed: boolean; columns: ExposedColumn[] };
+export type TableChange = { allowed: boolean; pii: string[]; description?: string; synonyms?: string[];
+  column_descriptions?: Record<string, string> };
+export type LayerVersion = { id: number; author: string; source: string; created_at: string; size: number; lines: number };
 export type LayerSave = { ok: boolean; saved: boolean; problems: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
 
@@ -323,8 +328,15 @@ export const api = {
   deleteConnection: (id: string) => json<void>(`/api/connections/${id}`, send("DELETE")),
   testConnection: (body: ConnectionForm) => json<ConnectionTest>("/api/connections/test", send("POST", body)),
   tables: (id: string) => json<{ tables: ExposedTable[] }>(`/api/connections/${id}/tables`),
-  saveTables: (id: string, tables: Record<string, { allowed: boolean; pii: string[] }>) =>
+  saveTables: (id: string, tables: Record<string, TableChange>) =>
     json<LayerSave>(`/api/connections/${id}/tables`, send("PUT", { tables })),
+  layer: (id: string) => json<{ yaml: string }>(`/api/connections/${id}/layer`),
+  saveLayer: (id: string, yaml: string, options: { force?: boolean; dry_run?: boolean; source?: "editor" | "import" } = {}) =>
+    json<LayerSave>(`/api/connections/${id}/layer`, send("PUT", { yaml, ...options })),
+  layerVersions: (id: string) => json<{ versions: LayerVersion[] }>(`/api/connections/${id}/layer/versions`),
+  layerVersion: (id: string, version: number) => json<{ id: number; yaml: string }>(`/api/connections/${id}/layer/versions/${version}`),
+  restoreLayerVersion: (id: string, version: number, force = false) =>
+    json<LayerSave>(`/api/connections/${id}/layer/versions/${version}/restore`, send("POST", { force })),
 };
 
 export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null };

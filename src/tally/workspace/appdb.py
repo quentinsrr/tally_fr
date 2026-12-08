@@ -40,7 +40,18 @@ CREATE TABLE IF NOT EXISTS connections (
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS layer_versions (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+    yaml          TEXT NOT NULL,
+    author        TEXT NOT NULL DEFAULT '',
+    source        TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS layer_versions_by_connection ON layer_versions (connection_id, id);
 """
+KEEP_VERSIONS = 200
+"""Layer versions kept per connection (the oldest are dropped)."""
 
 
 @dataclass
@@ -156,9 +167,16 @@ class AppDatabase:
             connection.created_at = existing["created_at"] if existing else now
             connection.updated_at = now
             conn.execute(
-                "INSERT OR REPLACE INTO connections (id, name, dialect, host, port, database, username, password_enc,"
+                # An upsert, not INSERT OR REPLACE: a replace deletes the row first, and with it (ON DELETE CASCADE)
+                # the layer versions of the connection.
+                "INSERT INTO connections (id, name, dialect, host, port, database, username, password_enc,"
                 " data_schema, layer_yaml, created_at, updated_at, extra_schemas)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT(id) DO UPDATE SET name = excluded.name, dialect = excluded.dialect,"
+                " host = excluded.host, port = excluded.port, database = excluded.database,"
+                " username = excluded.username, password_enc = excluded.password_enc,"
+                " data_schema = excluded.data_schema, layer_yaml = excluded.layer_yaml,"
+                " updated_at = excluded.updated_at, extra_schemas = excluded.extra_schemas",
                 (
                     connection.id,
                     connection.name,
@@ -176,6 +194,44 @@ class AppDatabase:
                 ),
             )
         return connection
+
+    def add_layer_version(self, connection_id: str, yaml_text: str, *, author: str, source: str) -> int | None:
+        """Keep a copy of a saved layer. Nothing is added when it equals the latest version."""
+        now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            last = conn.execute(
+                "SELECT yaml FROM layer_versions WHERE connection_id = ? ORDER BY id DESC LIMIT 1", (connection_id,)
+            ).fetchone()
+            if last is not None and last["yaml"] == yaml_text:
+                return None
+            cursor = conn.execute(
+                "INSERT INTO layer_versions (connection_id, yaml, author, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                (connection_id, yaml_text, author, source, now),
+            )
+            conn.execute(
+                "DELETE FROM layer_versions WHERE connection_id = ? AND id NOT IN"
+                " (SELECT id FROM layer_versions WHERE connection_id = ? ORDER BY id DESC LIMIT ?)",
+                (connection_id, connection_id, KEEP_VERSIONS),
+            )
+            return int(cursor.lastrowid or 0)
+
+    def layer_versions(self, connection_id: str) -> list[dict[str, Any]]:
+        """Newest first, without the text (lines and size instead)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, author, source, created_at, length(yaml) AS size,"
+                " length(yaml) - length(replace(yaml, char(10), '')) AS lines"
+                " FROM layer_versions WHERE connection_id = ? ORDER BY id DESC",
+                (connection_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def layer_version(self, connection_id: str, version_id: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT yaml FROM layer_versions WHERE connection_id = ? AND id = ?", (connection_id, version_id)
+            ).fetchone()
+        return str(row["yaml"]) if row else None
 
     def delete(self, connection_id: str) -> bool:
         with self._lock, self._connect() as conn:

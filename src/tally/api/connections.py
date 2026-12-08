@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from tally.api.auth import Admin, CurrentUser
 from tally.schema.semantic import parse_semantic_layer
 from tally.services import introspect_schema, layer_problems
+from tally.workspace.accounts import User
 from tally.workspace.appdb import DEFAULT_PORTS, Connection
 from tally.workspace.layer_edit import all_tables_layer, apply_exposure, exposure
 from tally.workspace.registry import Workspace, connection_layer, connection_settings
@@ -141,11 +142,44 @@ def connection_routes() -> APIRouter:
         connection_id: str,
         yaml_text: Annotated[str, Body(embed=True, alias="yaml", max_length=2_000_000)],
         force: Annotated[bool, Body(embed=True)] = False,
+        dry_run: Annotated[bool, Body(embed=True)] = False,
+        source: Annotated[str, Body(embed=True, pattern="^(editor|import)$")] = "editor",
     ) -> dict[str, Any]:
         """Check the layer (syntax, references, against the live database), then save it unless problems are found
-        (force=true saves anyway, e.g. while a grant is pending)."""
+        (force=true saves anyway, e.g. while a grant is pending; dry_run=true only checks)."""
         workspace = _workspace(request)
-        return _check_and_save(workspace, _existing(workspace, connection_id), yaml_text, force)
+        connection = _existing(workspace, connection_id)
+        return _check_and_save(workspace, connection, yaml_text, force, author=_name(admin), source=source,
+                               dry_run=dry_run)  # fmt: skip
+
+    @router.get("/{connection_id}/layer/versions")
+    def layer_versions(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
+        workspace = _workspace(request)
+        _existing(workspace, connection_id)
+        return {"versions": workspace.appdb.layer_versions(connection_id)}
+
+    @router.get("/{connection_id}/layer/versions/{version_id}")
+    def layer_version(request: Request, admin: Admin, connection_id: str, version_id: int) -> dict[str, Any]:
+        text = _workspace(request).appdb.layer_version(connection_id, version_id)
+        if text is None:
+            raise HTTPException(404, f"unknown version {version_id}")
+        return {"id": version_id, "yaml": text}
+
+    @router.post("/{connection_id}/layer/versions/{version_id}/restore")
+    def restore_layer_version(
+        request: Request,
+        admin: Admin,
+        connection_id: str,
+        version_id: int,
+        force: Annotated[bool, Body(embed=True)] = False,
+    ) -> dict[str, Any]:
+        """Make an old version current again (checked like any other save; the restore is itself a new version)."""
+        workspace = _workspace(request)
+        connection = _existing(workspace, connection_id)
+        text = workspace.appdb.layer_version(connection_id, version_id)
+        if text is None:
+            raise HTTPException(404, f"unknown version {version_id}")
+        return _check_and_save(workspace, connection, text, force, author=_name(admin), source=f"restore:{version_id}")
 
     @router.get("/{connection_id}/tables")
     def get_tables(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
@@ -173,7 +207,7 @@ def connection_routes() -> APIRouter:
             text = apply_exposure(connection.layer_yaml, {k: v.model_dump() for k, v in tables.items()})
         except (yaml.YAMLError, ValidationError, ValueError) as exc:
             return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
-        return _check_and_save(workspace, connection, text, force=False)
+        return _check_and_save(workspace, connection, text, force=False, author=_name(admin), source="tables")
 
     return router
 
@@ -181,9 +215,25 @@ def connection_routes() -> APIRouter:
 class TableExposure(BaseModel):
     allowed: bool = True
     pii: list[str] = Field(default_factory=list, max_length=2000)
+    description: str | None = Field(default=None, max_length=2000)
+    synonyms: list[Annotated[str, Field(max_length=120)]] | None = Field(default=None, max_length=100)
+    column_descriptions: dict[str, Annotated[str, Field(max_length=1000)]] | None = None
 
 
-def _check_and_save(workspace: Workspace, connection: Connection, yaml_text: str, force: bool) -> dict[str, Any]:
+def _name(user: User | None) -> str:
+    return user.username if user is not None else ""
+
+
+def _check_and_save(
+    workspace: Workspace,
+    connection: Connection,
+    yaml_text: str,
+    force: bool,
+    *,
+    author: str,
+    source: str,
+    dry_run: bool = False,
+) -> dict[str, Any]:
     try:
         layer = parse_semantic_layer(yaml_text)
     except (yaml.YAMLError, ValidationError, ValueError) as exc:
@@ -194,9 +244,13 @@ def _check_and_save(workspace: Workspace, connection: Connection, yaml_text: str
     except Exception as exc:
         return {"ok": False, "saved": False, "problems": [f"database: {_first_lines(str(exc))}"]}
     problems = layer_problems(catalog, layer)
-    if problems and not force:
-        return {"ok": False, "saved": False, "problems": problems}
+    if dry_run or (problems and not force):
+        return {"ok": not problems, "saved": False, "problems": problems}
+    if connection.layer_yaml.strip() and not workspace.appdb.layer_versions(connection.id):
+        # The first change keeps what was there before (imported from a file, or saved before versions existed).
+        workspace.appdb.add_layer_version(connection.id, connection.layer_yaml, author="", source="initial")
     workspace.appdb.save(candidate, keep_password=True)
+    workspace.appdb.add_layer_version(connection.id, yaml_text, author=author, source=source)
     workspace.invalidate(connection.id)
     return {"ok": not problems, "saved": True, "problems": problems}
 

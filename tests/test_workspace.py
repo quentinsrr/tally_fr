@@ -163,3 +163,21 @@ def test_connections_api_from_creation_to_a_question(client: TestClient) -> None
     assert client.get("/health", params={"connection": "nope"}).status_code == 404
     assert client.delete("/api/connections/lumora").status_code == 204
     assert client.get("/api/connections").json()["connections"] == []
+
+
+def test_updating_a_connection_keeps_user_access_and_layer_versions(tmp_path: Path) -> None:
+    """INSERT OR REPLACE would delete the row first, and with it (ON DELETE CASCADE) who may use it."""
+    from tally.workspace.accounts import Accounts
+
+    appdb = AppDatabase(tmp_path / "tally.db", SecretBox(Fernet.generate_key().decode()))
+    connection = appdb.save(_connection(dialect="postgres", data_schema="public"))
+    accounts = Accounts(appdb)
+    user = accounts.create("bob", "un-mot-de-passe-long", "user")
+    accounts.update(user.id, connections=["ventes"])
+    appdb.add_layer_version("ventes", "version: 1\n", author="admin", source="editor")
+    connection.name = "Ventes (prod)"
+    appdb.save(connection, keep_password=True)
+    assert accounts.get(user.id).connections == ["ventes"]  # type: ignore[union-attr]
+    assert len(appdb.layer_versions("ventes")) == 1
+    appdb.delete("ventes")
+    assert appdb.layer_versions("ventes") == [] and accounts.get(user.id).connections == []  # type: ignore[union-attr]
