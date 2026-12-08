@@ -1,0 +1,199 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+
+import { useSession } from "@/components/Session";
+import { api, type EditableSettings, type ServerSettings } from "@/lib/api";
+import { cn } from "@/lib/format";
+
+type Key = keyof EditableSettings;
+type FieldDef = { key: Key; label: string; help: string; kind: "model" | "number" | "choice"; unit?: string;
+  choices?: [string, string][] };
+
+const SECTIONS: { title: string; fields: FieldDef[] }[] = [
+  {
+    title: "Modèle",
+    fields: [
+      { key: "llm_model", label: "Modèle qui écrit le SQL", help: "Changer de modèle change la qualité et la durée des réponses : relancer l’évaluation ensuite.", kind: "model" },
+      { key: "llm_answer_model", label: "Modèle qui rédige la réponse", help: "Vide = le même que pour le SQL.", kind: "model" },
+      { key: "ollama_num_ctx", label: "Contexte du modèle local", help: "En jetons. Plus grand = plus de mémoire vive ou vidéo.", kind: "number", unit: "jetons" },
+    ],
+  },
+  {
+    title: "Requêtes",
+    fields: [
+      { key: "max_rows", label: "Lignes renvoyées au plus", help: "Ajouté à chaque requête (FETCH FIRST / LIMIT).", kind: "number", unit: "lignes" },
+      { key: "statement_timeout_ms", label: "Durée maximale d’une requête", help: "Au-delà, la base l’interrompt.", kind: "number", unit: "ms" },
+      { key: "max_corrections", label: "Corrections automatiques", help: "Nouvelles tentatives quand le SQL est refusé ou échoue.", kind: "number" },
+      { key: "clarify_policy", label: "Question ambiguë", help: "Demander une précision à l’utilisateur, ou choisir le sens par défaut et le signaler.", kind: "choice",
+        choices: [["ask", "demander une précision"], ["assume", "choisir et le signaler"]] },
+    ],
+  },
+  {
+    title: "Comptes",
+    fields: [
+      { key: "session_hours", label: "Durée d’une connexion", help: "Pour les prochaines connexions.", kind: "number", unit: "heures" },
+    ],
+  },
+];
+
+const INPUT = "w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-[13px]";
+const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+
+export default function SettingsPage() {
+  const { me } = useSession();
+  const [state, setState] = useState<ServerSettings | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = useCallback((s: ServerSettings) => {
+    setState(s);
+    setDraft(Object.fromEntries(Object.entries(s.values).map(([k, v]) => [k, text(v)])));
+  }, []);
+  useEffect(() => {
+    api.settings().then(show, (e: unknown) => setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) }));
+  }, [show]);
+
+  const changed = state ? (Object.keys(draft) as Key[]).filter((k) => draft[k] !== text(state.values[k])) : [];
+
+  const submit = async (changes: Partial<Record<Key, string | number | null>>, done: string) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      show(await api.saveSettings(changes));
+      setMessage({ ok: true, text: done });
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = () => {
+    if (!state) return;
+    const field = (k: Key) => SECTIONS.flatMap((s) => s.fields).find((f) => f.key === k);
+    const changes = Object.fromEntries(changed.map((k) => [k, field(k)?.kind === "number" ? Number(draft[k]) : draft[k]]));
+    void submit(changes, "Réglages enregistrés. Les prochaines questions les utilisent.");
+  };
+
+  const backup = async () => {
+    setBusy(true);
+    try {
+      const result = await api.backupNow();
+      setState((s) => (s ? { ...s, backups: result.backups } : s));
+      setMessage({ ok: true, text: `Sauvegarde créée : ${result.name}` });
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">Réservé aux administrateurs.</p>;
+  const https = typeof window !== "undefined" && window.location.protocol === "https:";
+
+  return (
+    <div className="max-w-4xl space-y-5 px-8 py-6">
+      <header>
+        <h1 className="text-[17px] font-semibold tracking-tight">Réglages</h1>
+        <p className="text-[12.5px] text-zinc-500">
+          Valables pour toutes les bases. Ils remplacent ceux du fichier de configuration du serveur (.env), que l’on retrouve
+          avec « rétablir ». Les adresses, mots de passe et clés restent dans les fichiers du serveur.
+        </p>
+      </header>
+      {message && <div className={cn("rounded-md px-3 py-2 text-[13px]", message.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>{message.text}</div>}
+      {!state ? <p className="text-[13px] text-zinc-500">Chargement…</p> : (
+        <>
+          {SECTIONS.map((section) => (
+            <section key={section.title} className="rounded-lg border border-line bg-white">
+              <h2 className="border-b border-line px-4 py-2 text-[13px] font-semibold">{section.title}</h2>
+              {section.fields.map((f) => {
+                const overridden = state.overridden.includes(f.key);
+                const models = state.models ?? [];
+                return (
+                  <div key={f.key} className="grid grid-cols-[220px_1fr] gap-4 border-t border-line px-4 py-3 first-of-type:border-0">
+                    <div>
+                      <div className="text-[13px] font-medium">{f.label}</div>
+                      <div className="text-[11.5px] text-zinc-500">{f.help}</div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        {f.kind === "choice" ? (
+                          <select value={draft[f.key]} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={INPUT}>
+                            {f.choices?.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                          </select>
+                        ) : f.kind === "model" && models.length > 0 ? (
+                          <select value={draft[f.key]} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={INPUT}>
+                            {f.key === "llm_answer_model" && <option value="">(le même que pour le SQL)</option>}
+                            {[...new Set([...models, draft[f.key]].filter(Boolean))].map((m) => <option key={m} value={m}>{m}</option>)}
+                          </select>
+                        ) : (
+                          <input type={f.kind === "number" ? "number" : "text"} value={draft[f.key]}
+                            onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={INPUT} />
+                        )}
+                        {f.unit && <span className="text-[12px] text-zinc-500">{f.unit}</span>}
+                      </div>
+                      <div className="text-[11.5px] text-zinc-400">
+                        {overridden ? (
+                          <>modifié ici · .env : {text(state.defaults[f.key]) || "(vide)"}{" "}
+                            <button type="button" disabled={busy} className="underline hover:text-zinc-700"
+                              onClick={() => void submit({ [f.key]: null }, "Valeur du fichier .env rétablie.")}>rétablir</button></>
+                        ) : "valeur du fichier .env"}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          ))}
+          {state.provider === "ollama" && state.models === null && (
+            <p className="text-[12px] text-amber-800">Ollama ne répond pas : la liste des modèles installés n’est pas disponible.</p>
+          )}
+          <div className="flex justify-end">
+            <button type="button" disabled={busy || changed.length === 0} onClick={save}
+              className="rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft disabled:bg-zinc-300">
+              {changed.length ? `Enregistrer (${changed.length})` : "Aucune modification"}
+            </button>
+          </div>
+
+          <section className="rounded-lg border border-line bg-white">
+            <h2 className="border-b border-line px-4 py-2 text-[13px] font-semibold">Sécurité du serveur</h2>
+            <ul className="space-y-1.5 px-4 py-3 text-[12.5px]">
+              <li className={https ? "text-emerald-800" : "text-amber-800"}>
+                {https ? "✓ Accès en HTTPS." : "⚠ Accès sans HTTPS : à réserver au poste local. Pour un serveur partagé, voir docs/deploiement.md."}
+              </li>
+              <li className={state.server.cookie_secure ? "text-emerald-800" : https ? "text-amber-800" : "text-zinc-600"}>
+                {state.server.cookie_secure ? "✓ Cookie de session réservé au HTTPS (TALLY_COOKIE_SECURE=true)."
+                  : "Cookie de session envoyé aussi en HTTP : mettre TALLY_COOKIE_SECURE=true dans le .env dès que l’accès est en HTTPS."}
+              </li>
+              <li className="text-zinc-600">Clé de chiffrement des mots de passe des bases : {state.server.secret_key}. Elle n’est pas dans les sauvegardes : la garder à part.</li>
+            </ul>
+          </section>
+
+          <section className="rounded-lg border border-line bg-white">
+            <div className="flex items-center border-b border-line px-4 py-2">
+              <h2 className="text-[13px] font-semibold">Sauvegardes</h2>
+              <button type="button" disabled={busy} onClick={() => void backup()}
+                className="ml-auto rounded-md border border-zinc-300 px-3 py-1 text-[12.5px] hover:border-zinc-500 disabled:opacity-50">Sauvegarder maintenant</button>
+            </div>
+            <p className="px-4 pt-2 text-[12px] text-zinc-500">
+              Connexions, couches et leurs versions, comptes, historique. Une copie est faite à chaque démarrage ; les 30 dernières
+              sont gardées dans instance/backups (à recopier sur une autre machine). Restauration, application arrêtée :
+              <code className="ml-1 rounded bg-zinc-100 px-1">./tally.sh restaurer instance/backups/…</code>
+            </p>
+            <ul className="px-4 py-2 font-mono text-[12px]">
+              {state.backups.length === 0 ? <li className="font-sans text-zinc-500">Aucune sauvegarde.</li> : state.backups.slice(0, 10).map((b) => (
+                <li key={b.name} className="flex gap-4 py-0.5">
+                  <span>{b.name}</span>
+                  <span className="text-zinc-500">{Math.ceil(b.size / 1024)} Ko</span>
+                  <span className="text-zinc-500">{new Date(b.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </>
+      )}
+    </div>
+  );
+}

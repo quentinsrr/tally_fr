@@ -8,6 +8,7 @@
 > Brancher sa base :
 > [`docs/oracle.md`](docs/oracle.md) (compte lecteur, `.env`), [`docs/couche-semantique.md`](docs/couche-semantique.md)
 > (`tally init-semantic`, `tally validate-layer`), [`docs/benchmark.md`](docs/benchmark.md) (`tally eval run`).
+> Serveur partagé (HTTPS, comptes, sauvegardes) : [`docs/deploiement.md`](docs/deploiement.md).
 > Déboguer une réponse : `tally trace`. Le reste de ce README décrit le projet d'origine et sa démo Lumora
 > (`TALLY_ENV_FILE=examples/lumora/lumora.env`).
 

@@ -298,6 +298,12 @@ export type ExposedTable = { name: string; row_count: number; description: strin
   allowed: boolean; columns: ExposedColumn[] };
 export type TableChange = { allowed: boolean; pii: string[]; description?: string; synonyms?: string[];
   column_descriptions?: Record<string, string> };
+export type EditableSettings = { llm_model: string; llm_answer_model: string; ollama_num_ctx: number; statement_timeout_ms: number;
+  max_rows: number; max_corrections: number; clarify_policy: "ask" | "assume"; session_hours: number };
+export type BackupFile = { name: string; size: number; created_at: string };
+export type ServerSettings = { values: EditableSettings; defaults: EditableSettings; overridden: (keyof EditableSettings)[];
+  provider: string; models: string[] | null; backups: BackupFile[];
+  server: { cookie_secure: boolean; secret_key: string; cors_origins: string[] } };
 export type LayerVersion = { id: number; author: string; source: string; created_at: string; size: number; lines: number };
 export type LayerSave = { ok: boolean; saved: boolean; problems: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
@@ -323,6 +329,10 @@ export const api = {
   updateUser: (id: number, body: Partial<{ role: string; active: boolean; display_name: string; connections: string[]; password: string }>) =>
     json<UserRow>(`/api/users/${id}`, send("PUT", body)),
   deleteUser: (id: number) => json<void>(`/api/users/${id}`, send("DELETE")),
+  settings: () => json<ServerSettings>("/api/settings"),
+  saveSettings: (changes: Partial<Record<keyof EditableSettings, string | number | null>>) =>
+    json<ServerSettings>("/api/settings", send("PUT", { changes })),
+  backupNow: () => json<{ name: string; backups: BackupFile[] }>("/api/settings/backups", send("POST")),
   createConnection: (body: ConnectionForm) => json<ConnectionSummary>("/api/connections", send("POST", body)),
   updateConnection: (id: string, body: ConnectionForm) => json<ConnectionSummary>(`/api/connections/${id}`, send("PUT", body)),
   deleteConnection: (id: string) => json<void>(`/api/connections/${id}`, send("DELETE")),

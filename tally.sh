@@ -10,9 +10,12 @@
 #   ./tally.sh admin               créer un administrateur (le premier est demandé au premier démarrage)
 #   ./tally.sh utilisateurs        comptes, rôles et bases ouvertes à chacun
 #   ./tally.sh mot-de-passe NOM    réinitialiser un mot de passe
+#   ./tally.sh sauvegarder         copier la base de l'application dans instance/backups (aussi fait à chaque démarrage)
+#   ./tally.sh restaurer FICHIER   remettre une sauvegarde en place (application arrêtée)
 #
 # Profil de réglages : TALLY_PROFIL=fichier ./tally.sh demarrer (par défaut .env s'il existe, sinon .env.banc).
 # Les profils (.env, .env.*) contiennent des mots de passe : jamais commités, modèle dans .env.example.
+# Serveur partagé : TALLY_MODE=production dans le profil (interface compilée, derrière HTTPS) : docs/deploiement.md.
 set -euo pipefail
 
 RACINE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -78,9 +81,37 @@ prerequis() {
   ok "interface : dépendances présentes"
 }
 
+mode() { local m="${TALLY_MODE:-$(reglage TALLY_MODE)}"; echo "${m:-developpement}"; }
+
+# Production : l'interface est compilée (next build) avec l'adresse de l'API intégrée ; on recompile si le code ou
+# cette adresse ont changé. Derrière le proxy HTTPS, l'API est sur la même origine : adresse vide (= chemins relatifs).
+compiler_web() {
+  local api="$1" build="$RACINE/web/.next/BUILD_ID" stamp="$RUN/web-build-api"
+  if [[ -f "$build" && "$(cat "$stamp" 2>/dev/null)" == "$api" ]] \
+     && [[ -z "$(find "$RACINE/web/src" "$RACINE/web/package.json" "$RACINE/web/next.config.ts" -newer "$build" -print -quit)" ]]; then
+    ok "interface déjà compilée"; return
+  fi
+  info "compilation de l'interface (next build, une minute environ)…"
+  (cd "$RACINE/web" && NEXT_PUBLIC_API_URL="$api" npx --no-install next build >"$RUN/web-build.log" 2>&1) \
+    || { tail -20 "$RUN/web-build.log" >&2; echec "compilation de l'interface impossible (journal ci-dessus)"; }
+  echo "$api" >"$stamp"
+  ok "interface compilée"
+}
+
 demarrer() {
   prerequis
   mkdir -p "$RUN"
+  local prod=false api_web="http://127.0.0.1:$PORT_API"
+  if [[ "$(mode)" == production ]]; then
+    prod=true; api_web=""
+    [[ "$(reglage TALLY_COOKIE_SECURE)" == true ]] \
+      || info "attention : TALLY_COOKIE_SECURE=true manque au profil (cookie de session envoyé aussi en HTTP)"
+    compiler_web "$api_web"
+  fi
+  if [[ -f "$RACINE/instance/tally.db" ]]; then
+    (cd "$RACINE" && "$TALLY" backup create --quiet >/dev/null) && ok "sauvegarde de la base de l'application" \
+      || info "sauvegarde impossible (voir ./tally.sh sauvegarder)"
+  fi
   # Première fois : la base du profil devient la première connexion, gérée ensuite dans l'application.
   if [[ -z "$(cd "$RACINE" && "$TALLY" connections list --ids 2>/dev/null)" ]]; then
     info "première connexion : import de la base du profil…"
@@ -107,8 +138,9 @@ demarrer() {
   else
     port_pris "$PORT_WEB" && echec "le port $PORT_WEB est déjà pris (./tally.sh arreter, ou TALLY_PORT_WEB=…)"
     # setsid : le serveur web et ses processus enfants forment un groupe qu'arreter supprime d'un coup.
-    NEXT_PUBLIC_API_URL="http://127.0.0.1:$PORT_API" setsid bash -c 'cd "$1" && exec npx --no-install next dev \
-      --hostname 127.0.0.1 --port "$2"' _ "$RACINE/web" "$PORT_WEB" >"$RUN/web.log" 2>&1 < /dev/null &
+    local commande=dev; $prod && commande=start
+    NEXT_PUBLIC_API_URL="$api_web" setsid bash -c 'cd "$1" && exec npx --no-install next "$3" \
+      --hostname 127.0.0.1 --port "$2"' _ "$RACINE/web" "$PORT_WEB" "$commande" >"$RUN/web.log" 2>&1 < /dev/null &
     echo $! >"$RUN/web.pid"
     for _ in $(seq 60); do curl -sf -o /dev/null "http://127.0.0.1:$PORT_WEB" && break; sleep 1
       en_marche web || { tail -20 "$RUN/web.log" >&2; echec "l'interface s'est arrêtée (journal ci-dessus)"; }; done
@@ -116,6 +148,10 @@ demarrer() {
     ok "interface : http://127.0.0.1:$PORT_WEB"
   fi
   echo
+  if $prod; then
+    echo "Prêt (production). Accès par l'adresse HTTPS du proxy (docs/deploiement.md) ; arrêt : ./tally.sh arreter"
+    return
+  fi
   echo "Prêt. Ouvrir http://127.0.0.1:$PORT_WEB  (arrêt : ./tally.sh arreter)"
   echo "Avec le modèle local, compter 1 à 3 minutes par question."
 }
@@ -135,7 +171,7 @@ arreter() {
 }
 
 etat() {
-  echo "Profil : ${PROFIL#"$RACINE"/}"
+  echo "Profil : ${PROFIL#"$RACINE"/} (mode $(mode))"
   if en_marche api && repond "http://127.0.0.1:$PORT_API/health"; then ok "serveur : http://127.0.0.1:$PORT_API"
   else info "serveur arrêté"; fi
   if en_marche web; then ok "interface : http://127.0.0.1:$PORT_WEB"; else info "interface arrêtée"; fi
@@ -152,7 +188,11 @@ case "${1:-aide}" in
   admin)          cd "$RACINE"; exec "$TALLY" users create-admin ;;
   utilisateurs)   cd "$RACINE"; exec "$TALLY" users list ;;
   mot-de-passe)   shift; cd "$RACINE"; exec "$TALLY" users set-password "${1:?usage : ./tally.sh mot-de-passe NOM}" ;;
+  sauvegarder)    cd "$RACINE"; exec "$TALLY" backup create ;;
+  restaurer)      shift; [[ $# -gt 0 ]] || { "$TALLY" backup list; echec "usage : ./tally.sh restaurer instance/backups/tally-….db"; }
+                  en_marche api && echec "arrêter d'abord l'application : ./tally.sh arreter"
+                  cd "$RACINE"; exec "$TALLY" backup restore "$1" ;;
   verifier)       prerequis; cd "$RACINE"; "$TALLY" llm-check && "$TALLY" validate-layer ;;
   journaux|logs)  exec tail -n 30 -F "$RUN/api.log" "$RUN/web.log" ;;
-  *)              sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)              sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -11,6 +11,7 @@ from tally.logging_config import get_logger
 from tally.schema.semantic import EMPTY_LAYER, SemanticLayer, parse_semantic_layer
 from tally.services import Services, build_services, introspect_schema
 from tally.workspace.accounts import Accounts
+from tally.workspace.app_settings import check_overrides, effective
 from tally.workspace.appdb import DEFAULT_PORTS, AppDatabase, Connection
 from tally.workspace.history import SqliteStore
 from tally.workspace.secrets import SecretBox
@@ -64,12 +65,18 @@ def connection_from_settings(settings: Settings, connection_id: str, name: str, 
 
 class Workspace:
     def __init__(self, settings: Settings, appdb: AppDatabase | None = None) -> None:
-        self.settings = settings
+        self.base_settings = settings
+        """.env; `settings` = .env with the overrides saved from the Settings screen."""
         self.appdb = appdb or AppDatabase(
             settings.instance_dir / "tally.db",
             SecretBox.from_settings(settings.secret_key, settings.instance_dir / "secret.key"),
         )
-        self.accounts = Accounts(self.appdb, session_hours=settings.session_hours)
+        try:
+            self.settings = effective(settings, self.appdb.setting_overrides())
+        except ValueError as exc:  # a value saved by an older version that is no longer accepted
+            log.warning("settings.overrides_ignored", error=str(exc)[:300])
+            self.settings = settings
+        self.accounts = Accounts(self.appdb, session_hours=self.settings.session_hours)
         self._services: dict[str, Services] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
@@ -101,6 +108,18 @@ class Workspace:
                 self._services[connection_id] = services
             log.info("workspace.ready", connection=connection_id, tables=len(services.catalog.tables))
             return services
+
+    def update_settings(self, changes: dict[str, Any], *, author: str) -> None:
+        """Save overrides ({key: value or None}) and rebuild every agent with them on its next question."""
+        merged = {**self.appdb.setting_overrides(), **changes}
+        check_overrides({k: v for k, v in merged.items() if v is not None})  # ValueError before anything is saved
+        self.appdb.set_settings(changes, author=author)
+        self.settings = effective(self.base_settings, self.appdb.setting_overrides())
+        self.accounts.session_hours = self.settings.session_hours
+        with self._guard:
+            services, self._services = list(self._services.values()), {}
+        for item in services:
+            item.close()
 
     def invalidate(self, connection_id: str) -> None:
         """Drop the agent after a change: the next question rebuilds it from the saved connection."""

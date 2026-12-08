@@ -16,6 +16,7 @@ const NAV = [
   { href: "/audit", label: "Journal d'audit", icon: AuditIcon, admin: false },
   { href: "/bases", label: "Bases de données", icon: SchemaIcon, admin: true },
   { href: "/utilisateurs", label: "Utilisateurs", icon: ShieldIcon, admin: true },
+  { href: "/reglages", label: "Réglages", icon: EvalIcon, admin: true },
 ];
 
 export function Sidebar() {

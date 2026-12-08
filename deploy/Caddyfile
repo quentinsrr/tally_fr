@@ -1,0 +1,24 @@
+# Tally behind Caddy: HTTPS (certificate obtained and renewed automatically), one origin for the interface and the API.
+# Replace tally.example.org by the server's name (its DNS must point here, ports 80 and 443 open).
+# Inside a network without public DNS, use the organisation's certificate instead:
+#   tls /etc/ssl/tally.crt /etc/ssl/tally.key
+tally.example.org {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	# The API (FastAPI on 127.0.0.1:8000). flush_interval -1: answers are streamed (server-sent events).
+	@api path /api/* /health
+	reverse_proxy @api 127.0.0.1:8000 {
+		flush_interval -1
+	}
+
+	# The interface (next start on 127.0.0.1:3000).
+	reverse_proxy 127.0.0.1:3000
+}

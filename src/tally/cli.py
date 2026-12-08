@@ -751,3 +751,50 @@ def users_set_password(username: Annotated[str, typer.Argument(help="User name."
         raise typer.Exit(1)
     accounts.set_password(user.id, _new_password(user.username))
     console.print(f"[green]password of {user.username} changed[/green]")
+
+
+backup_app = typer.Typer(help="Backups of the application database (instance/tally.db).", no_args_is_help=True)
+app.add_typer(backup_app, name="backup")
+
+
+def _instance() -> tuple[Path, Path]:
+    settings = _settings()
+    return settings.instance_dir / "tally.db", settings.instance_dir / "backups"
+
+
+@backup_app.command("create")
+def backup_create(
+    keep: Annotated[int, typer.Option(help="Backups kept (the oldest are deleted)")] = 30,
+    quiet: Annotated[bool, typer.Option(help="Print the file name only")] = False,
+) -> None:
+    """Copy the application database into instance/backups (safe while the server runs)."""
+    from tally.workspace.backup import create_backup
+
+    database, directory = _instance()
+    if not database.exists():
+        print("no application database yet: nothing to back up")
+        return
+    path = create_backup(database, directory, keep=keep)
+    print(path if quiet else f"backup: {path}\nthe secret key (instance/secret.key or TALLY_SECRET_KEY) is not in it")
+
+
+@backup_app.command("list")
+def backup_list() -> None:
+    from tally.workspace.backup import list_backups
+
+    for item in list_backups(_instance()[1]):
+        print(f"{item['name']}  {item['size'] // 1024} Ko  {item['created_at']}")
+
+
+@backup_app.command("restore")
+def backup_restore(path: Annotated[Path, typer.Argument(help="A backup file (instance/backups/tally-....db)")]) -> None:
+    """Replace the application database by a backup. Stop the server first (./tally.sh arreter)."""
+    from tally.workspace.backup import restore_backup
+
+    database, directory = _instance()
+    try:
+        safety = restore_backup(path, database, directory)
+    except ValueError as exc:
+        print(f"refused: {exc}")
+        raise typer.Exit(1) from exc
+    print(f"restored {path.name}" + (f"; the previous database was saved as {safety.name}" if safety else ""))

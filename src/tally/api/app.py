@@ -20,6 +20,7 @@ from tally.agent.store import SavedQuestion
 from tally.api.auth import ActorMiddleware, CurrentUser, auth_routes
 from tally.api.connections import connection_routes
 from tally.api.evaluation import load_results
+from tally.api.settings_routes import settings_routes
 from tally.config import Settings, get_settings
 from tally.logging_config import configure_logging, get_logger
 from tally.services import Services, build_services
@@ -264,6 +265,7 @@ def create_app(
 
     app.include_router(connection_routes())
     app.include_router(auth_routes())
+    app.include_router(settings_routes())
     app.add_middleware(ActorMiddleware)
 
     return app

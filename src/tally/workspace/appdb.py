@@ -7,6 +7,7 @@ no extra database; back up instance/ (the file and the secret key) together.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import sqlite3
 import threading
@@ -49,6 +50,12 @@ CREATE TABLE IF NOT EXISTS layer_versions (
     created_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS layer_versions_by_connection ON layer_versions (connection_id, id);
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 """
 KEEP_VERSIONS = 200
 """Layer versions kept per connection (the oldest are dropped)."""
@@ -232,6 +239,25 @@ class AppDatabase:
                 "SELECT yaml FROM layer_versions WHERE connection_id = ? AND id = ?", (connection_id, version_id)
             ).fetchone()
         return str(row["yaml"]) if row else None
+
+    def setting_overrides(self) -> dict[str, Any]:
+        with self._connect() as conn:
+            return {r["key"]: json.loads(r["value"]) for r in conn.execute("SELECT key, value FROM app_settings")}
+
+    def set_settings(self, changes: dict[str, Any], *, author: str) -> None:
+        """{key: value}; None removes the override (back to .env)."""
+        now = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+        with self._lock, self._connect() as conn:
+            for key, value in changes.items():
+                if value is None:
+                    conn.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+                else:
+                    conn.execute(
+                        "INSERT INTO app_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)"
+                        " ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by,"
+                        " updated_at = excluded.updated_at",
+                        (key, json.dumps(value), author, now),
+                    )
 
     def delete(self, connection_id: str) -> bool:
         with self._lock, self._connect() as conn:
