@@ -217,6 +217,7 @@ class TableExposure(BaseModel):
     pii: list[str] = Field(default_factory=list, max_length=2000)
     description: str | None = Field(default=None, max_length=2000)
     synonyms: list[Annotated[str, Field(max_length=120)]] | None = Field(default=None, max_length=100)
+    notes: list[Annotated[str, Field(max_length=1000)]] | None = Field(default=None, max_length=50)
     column_descriptions: dict[str, Annotated[str, Field(max_length=1000)]] | None = None
 
 

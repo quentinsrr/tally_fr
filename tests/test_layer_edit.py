@@ -144,3 +144,30 @@ def test_layer_versions_dry_run_and_restore(client: TestClient) -> None:
     client.put(base, json={"yaml": original})
     assert len(client.get(f"{base}/versions").json()["versions"]) == count
     assert client.delete("/api/connections/lumora").status_code == 204  # versions go with the connection
+
+
+def test_table_notes_reach_the_model_prompt() -> None:
+    from tally.schema.catalog import Catalog, ColumnInfo, TableInfo
+    from tally.schema.retrieval import RetrievedContext, render_context
+
+    text = apply_exposure(
+        LAYER,
+        {"customers": {"notes": [" Toujours exclure   is_test_account = 1. ", "", "Pays en ISO 2."],
+                       "column_descriptions": {"country_code": "Code pays ISO 3166-1"}}},
+    )  # fmt: skip
+    layer = parse_semantic_layer(text)
+    meta = layer.tables["customers"]
+    assert meta.notes == ["Toujours exclure is_test_account = 1.", "Pays en ISO 2."]
+    assert (
+        yaml.safe_load(apply_exposure(text, {"customers": {"notes": []}}))["tables"]["customers"].get("notes") is None
+    )
+
+    table = TableInfo(
+        "customers",
+        [ColumnInfo("country_code", "text", description=meta.columns["country_code"].description)],
+        notes=meta.notes,
+    )
+    catalog = Catalog(tables={"customers": table}, views={}, layer=layer)
+    prompt = render_context(catalog, RetrievedContext(tables=["customers"], views=[], metrics=[], joins=[]))
+    assert "  NOTE: Toujours exclure is_test_account = 1." in prompt
+    assert "Code pays ISO 3166-1" in prompt

@@ -27,6 +27,8 @@ class ColumnMeta(_Strict):
 class TableMeta(_Strict):
     description: str = ""
     synonyms: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
+    """Instructions for the model, sent with the table ("always exclude is_test_account = 1")."""
     allowed: bool = True
     columns: dict[str, ColumnMeta] = Field(default_factory=dict)
 

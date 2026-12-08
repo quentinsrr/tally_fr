@@ -150,7 +150,7 @@ class SchemaRetriever:
         return docs
 
     def _table_text(self, table: TableInfo) -> str:
-        parts = [table.name.replace("_", " "), table.name, table.description, " ".join(table.synonyms)]
+        parts = [table.name.replace("_", " "), table.name, table.description, " ".join(table.synonyms), *table.notes]
         parts.extend(self.catalog.layer.synonyms.get(table.name, []))
         for column in table.visible_columns:
             parts.append(column.name.replace("_", " "))
@@ -340,6 +340,7 @@ def render_context(catalog: Catalog, context: RetrievedContext) -> str:
         if table.description:
             header += f" -- {table.description}"
         out.append(header)
+        out.extend(f"  NOTE: {note}" for note in table.notes)
         out.extend(
             _column_line(c.name, c.type, pk=c.primary_key, ref=c.references, desc=c.description, samples=c.samples)
             for c in table.visible_columns

@@ -297,9 +297,9 @@ export type ConnectionTest = { ok: boolean; error?: string; tables?: string[]; v
   warnings?: string[] };
 export type ExposedColumn = { name: string; type: string; primary_key: boolean; pii: boolean; granted: boolean; suggested: boolean;
   description: string; comment: string };
-export type ExposedTable = { name: string; row_count: number; description: string; comment: string; synonyms: string[];
+export type ExposedTable = { name: string; row_count: number; description: string; comment: string; synonyms: string[]; notes: string[];
   allowed: boolean; columns: ExposedColumn[] };
-export type TableChange = { allowed: boolean; pii: string[]; description?: string; synonyms?: string[];
+export type TableChange = { allowed: boolean; pii: string[]; description?: string; synonyms?: string[]; notes?: string[];
   column_descriptions?: Record<string, string> };
 export type EditableSettings = { llm_model: string; llm_answer_model: string; ollama_num_ctx: number; statement_timeout_ms: number;
   max_rows: number; max_corrections: number; clarify_policy: "ask" | "assume"; session_hours: number };

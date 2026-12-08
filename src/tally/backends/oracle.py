@@ -214,6 +214,7 @@ def introspect_oracle(
             row_count=int(num_rows or 0),
             description=(meta.description if meta and meta.description else comment),
             synonyms=list(meta.synonyms) if meta else [],
+            notes=list(meta.notes) if meta else [],
         )
         if num_rows is None or num_rows < exact_count_below:
             with conn.cursor() as cur:

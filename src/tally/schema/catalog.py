@@ -38,6 +38,8 @@ class TableInfo:
     description: str = ""
     synonyms: list[str] = field(default_factory=list)
     is_view: bool = False
+    notes: list[str] = field(default_factory=list)
+    """Instructions for the model from the semantic layer, shown under the table in the prompt."""
     sql: str = ""
     """Semantic views only: the SELECT that Tally expands as a CTE."""
 
@@ -201,6 +203,7 @@ def introspect(
             row_count=int(counts.get(table, 0)),
             description=meta.description if meta else "",
             synonyms=list(meta.synonyms) if meta else [],
+            notes=list(meta.notes) if meta else [],
         )
         if info.row_count < 1_000_000:
             exact = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(schema, table))).fetchone()

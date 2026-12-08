@@ -8,9 +8,11 @@ import { useSession } from "@/components/Session";
 import { api, type ExposedTable, type TableChange } from "@/lib/api";
 import { cn } from "@/lib/format";
 
-type TableDraft = { allowed: boolean; pii: Set<string>; description: string; synonyms: string; columns: Record<string, string> };
+type TableDraft = { allowed: boolean; pii: Set<string>; description: string; synonyms: string; notes: string;
+  columns: Record<string, string> };
 type Draft = Record<string, TableDraft>;
 
+const lines = (text: string) => text.split("\n").map((s) => s.trim()).filter(Boolean);
 const words = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
 
 function draftOf(tables: ExposedTable[]): Draft {
@@ -19,6 +21,7 @@ function draftOf(tables: ExposedTable[]): Draft {
     pii: new Set(t.columns.filter((c) => c.pii).map((c) => c.name)),
     description: t.description,
     synonyms: t.synonyms.join(", "),
+    notes: (t.notes ?? []).join("\n"),
     columns: Object.fromEntries(t.columns.map((c) => [c.name, c.description])),
   }]));
 }
@@ -30,8 +33,9 @@ function changeOf(a: TableDraft, b: TableDraft): TableChange | null {
   const change: TableChange = { allowed: b.allowed, pii: [...b.pii] };
   if (b.description.trim() !== a.description.trim()) change.description = b.description;
   if (words(b.synonyms).join(",") !== words(a.synonyms).join(",")) change.synonyms = words(b.synonyms);
+  if (lines(b.notes).join("\n") !== lines(a.notes).join("\n")) change.notes = lines(b.notes);
   if (Object.keys(described).length) change.column_descriptions = described;
-  const touched = a.allowed !== b.allowed || piiChanged || change.description !== undefined || change.synonyms !== undefined
+  const touched = a.allowed !== b.allowed || piiChanged || change.description !== undefined || change.synonyms !== undefined || change.notes !== undefined
     || change.column_descriptions !== undefined;
   return touched ? change : null;
 }
@@ -174,19 +178,34 @@ export default function TablesPage() {
                           onChange={(e) => edit(t.name, { synonyms: e.target.value })}
                           className="rounded-md border border-zinc-300 bg-white px-2 py-1" />
                       </label>
+                      <label className="grid gap-1 md:col-span-2">
+                        <span className="text-zinc-500">Notes pour l’IA (une par ligne : règles, pièges, valeurs à connaître)</span>
+                        <textarea rows={Math.max(2, d.notes.split("\n").length)} value={d.notes}
+                          placeholder={"Toujours exclure les comptes de test (is_test_account = 1).\nstatus 'C' = annulé : ne pas le compter dans le chiffre d’affaires."}
+                          onChange={(e) => edit(t.name, { notes: e.target.value })}
+                          className="rounded-md border border-zinc-300 bg-white px-2 py-1" />
+                      </label>
                     </div>
                   )}
                   {open === t.name && (
                     <table className="w-full border-t border-line text-[12.5px]">
+                      <thead className="text-[11px] text-zinc-500">
+                        <tr>
+                          <th className="px-4 py-1 pl-11 text-left font-medium">Colonne</th>
+                          <th className="px-3 py-1 text-left font-medium">Type</th>
+                          <th className="px-3 py-1 text-left font-medium">Description et note pour l’IA (sens, unité, codes : ex. « montant TTC en euros », « P = payé »)</th>
+                          <th />
+                        </tr>
+                      </thead>
                       <tbody>
                         {t.columns.map((c) => (
                           <tr key={c.name} className={cn("border-t border-line first:border-0", d?.pii.has(c.name) && "bg-red-50/40")}>
-                            <td className="w-1/3 px-4 py-1.5 pl-11 font-mono">{c.name}{c.primary_key && <span className="ml-1 text-amber-600">🔑</span>}</td>
+                            <td className="w-56 px-4 py-1.5 pl-11 font-mono">{c.name}{c.primary_key && <span className="ml-1 text-amber-600">🔑</span>}</td>
                             <td className="px-3 py-1.5 text-zinc-500">{c.type}</td>
-                            <td className="px-3 py-1.5">
-                              <input value={d?.columns[c.name] ?? ""} placeholder={c.comment || "description"}
+                            <td className="w-1/2 px-3 py-1.5">
+                              <input value={d?.columns[c.name] ?? ""} placeholder={c.comment || "—"}
                                 onChange={(e) => editColumn(t.name, c.name, e.target.value)}
-                                className="w-full rounded border border-transparent bg-transparent px-1.5 py-0.5 hover:border-zinc-300 focus:border-zinc-400 focus:bg-white" />
+                                className="w-full rounded border border-zinc-200 bg-white px-1.5 py-0.5 placeholder:text-zinc-300 hover:border-zinc-300 focus:border-zinc-400" />
                               {c.suggested && !d?.pii.has(c.name) && <span className="text-[11.5px] text-amber-800">nom de colonne suspect</span>}
                             </td>
                             <td className="px-4 py-1.5 text-right">

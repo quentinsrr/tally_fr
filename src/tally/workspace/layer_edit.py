@@ -52,6 +52,7 @@ def exposure(catalog: Catalog, layer: SemanticLayer) -> list[dict[str, Any]]:
                 "description": meta.description,
                 "comment": "" if meta.description else info.description,
                 "synonyms": list(meta.synonyms),
+                "notes": list(meta.notes),
                 "allowed": meta.allowed,
                 "columns": columns,
             }
@@ -61,8 +62,8 @@ def exposure(catalog: Catalog, layer: SemanticLayer) -> list[dict[str, Any]]:
 
 def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
     """Write {table: {"allowed": bool, "pii": [columns], "description": str, "synonyms": [str],
-    "column_descriptions": {column: str}}} into the layer, keeping everything else. A missing or None key leaves that
-    part unchanged; an empty description removes it.
+    "notes": [str], "column_descriptions": {column: str}}} into the layer, keeping everything else. A missing or None
+    key leaves that part unchanged; an empty description or list removes it.
 
     A table back to the defaults (allowed, no PII, nothing else described) disappears from `tables:`."""
     data: dict[str, Any] = (yaml.safe_load(layer_yaml) if layer_yaml.strip() else None) or {"version": 1}
@@ -89,12 +90,13 @@ def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
                 columns[name] = column["description"]  # the shorthand the files use
         if change.get("description") is not None:
             _set_text(entry, "description", change["description"])
-        if change.get("synonyms") is not None:
-            synonyms = list(dict.fromkeys(s.strip() for s in change["synonyms"] if s.strip()))
-            if synonyms:
-                entry["synonyms"] = synonyms
-            else:
-                entry.pop("synonyms", None)
+        for key in ("synonyms", "notes"):
+            if change.get(key) is not None:
+                items = list(dict.fromkeys(" ".join(s.split()) for s in change[key] if s.strip()))
+                if items:
+                    entry[key] = items
+                else:
+                    entry.pop(key, None)
         if columns:
             entry["columns"] = columns
         else:
