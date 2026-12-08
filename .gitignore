@@ -44,3 +44,4 @@ report.xml
 
 # Tally application data (connections, encrypted passwords, secret key)
 instance/
+graphify-out/

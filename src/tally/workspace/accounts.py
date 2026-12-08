@@ -22,7 +22,12 @@ from typing import Any
 from tally.workspace.appdb import AppDatabase
 
 ROLES = ("admin", "user")
-MIN_PASSWORD = 10
+MIN_PASSWORD = 12
+ADMIN = "admin"
+INITIAL_ADMIN_PASSWORD = "admin"
+"""The first account, as in MedFlow: admin / admin, changed at the first login (nothing else allowed before)."""
+LOCK_ATTEMPTS = 5
+LOCK_SECONDS = 15 * 60
 _USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
 _SCRYPT = {"n": 2**15, "r": 8, "p": 1}
 
@@ -34,6 +39,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role          TEXT NOT NULL CHECK (role IN ('admin', 'user')),
     active        INTEGER NOT NULL DEFAULT 1,
+    must_change   INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -73,8 +79,15 @@ def verify_password(password: str, stored: str) -> bool:
 def check_password_strength(password: str, username: str = "") -> None:
     if len(password) < MIN_PASSWORD:
         raise ValueError(f"password: at least {MIN_PASSWORD} characters")
-    if username and username.lower() in password.lower():
+    if password.lower() == INITIAL_ADMIN_PASSWORD or (username and username.lower() in password.lower()):
         raise ValueError("password: must not contain the user name")
+    if len(set(password)) < 5:
+        raise ValueError("password: too repetitive")
+
+
+def provisional_password() -> str:
+    """Shown once to the administrator who creates or resets the account; to be changed at the first login."""
+    return secrets.token_urlsafe(12)
 
 
 @dataclass
@@ -86,6 +99,8 @@ class User:
     active: bool
     created_at: str
     connections: list[str] = field(default_factory=list)
+    must_change: bool = False
+    """Provisional password: the user must choose one before doing anything else."""
     """Databases this user may query (administrators may query all)."""
 
     @property
@@ -104,6 +119,7 @@ class User:
             "active": self.active,
             "created_at": self.created_at,
             "connections": self.connections,
+            "must_change": self.must_change,
         }
 
 
@@ -119,6 +135,8 @@ class Accounts:
         self._lock = threading.Lock()
         with appdb.connect() as conn:
             conn.executescript(ACCOUNTS_SCHEMA)
+            if "must_change" not in {r["name"] for r in conn.execute("PRAGMA table_info(users)")}:
+                conn.execute("ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0")
 
     # ---- users ---------------------------------------------------------------------------------------------------
     def _user(self, conn: sqlite3.Connection, row: sqlite3.Row) -> User:
@@ -133,6 +151,7 @@ class Accounts:
             active=bool(row["active"]),
             created_at=row["created_at"],
             connections=[r["connection_id"] for r in access],
+            must_change=bool(row["must_change"]),
         )
 
     def users(self) -> list[User]:
@@ -148,20 +167,77 @@ class Accounts:
         with self.appdb.connect() as conn:
             return conn.execute("SELECT 1 FROM users WHERE role = 'admin' AND active = 1").fetchone() is not None
 
-    def create(self, username: str, password: str, role: str = "user", display_name: str = "") -> User:
+    def ensure_admin(self) -> bool:
+        """No active administrator (new install): admin / admin, to be changed at the first login. True if done."""
+        if self.has_admin():
+            return False
+        self.reset_admin()
+        return True
+
+    def reset_admin(self) -> None:
+        """Server-side recovery too (tally users reset-admin): admin / admin, active administrator, unlocked."""
+        with self.appdb.connect() as conn:
+            row = conn.execute("SELECT id FROM users WHERE username = ?", (ADMIN,)).fetchone()
+            if row is None:
+                conn.execute(
+                    "INSERT INTO users (username, password_hash, role, must_change, created_at)"
+                    " VALUES (?, '', 'admin', 1, ?)",
+                    (ADMIN, _now().isoformat(timespec="seconds")),
+                )
+                row = conn.execute("SELECT id FROM users WHERE username = ?", (ADMIN,)).fetchone()
+            self._reset(conn, row["id"], INITIAL_ADMIN_PASSWORD, role="admin")
+        self._unlock(ADMIN)
+
+    @staticmethod
+    def _reset(conn: sqlite3.Connection, user_id: int, password: str, *, role: str | None = None) -> None:
+        conn.execute(
+            "UPDATE users SET password_hash = ?, must_change = 1, active = 1, role = COALESCE(?, role) WHERE id = ?",
+            (hash_password(password), role, user_id),
+        )
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    def reset_password(self, user_id: int) -> str:
+        """A new provisional password (returned once), to be changed at the next login; logs out everywhere."""
+        user = self.get(user_id)
+        if user is None:
+            raise KeyError(user_id)
+        provisional = provisional_password()
+        with self.appdb.connect() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ?, must_change = 1 WHERE id = ?",
+                (hash_password(provisional), user_id),
+            )
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        self._unlock(user.username)
+        return provisional
+
+    def invite(self, username: str, role: str = "user", display_name: str = "") -> tuple[User, str]:
+        """A new account with a provisional password (returned once, to give to the person)."""
+        provisional = provisional_password()
+        return self.create(username, provisional, role, display_name, must_change=True), provisional
+
+    def create(
+        self, username: str, password: str | None, role: str = "user", display_name: str = "", *,
+        must_change: bool = False,
+    ) -> User:  # fmt: skip
         username = username.strip().lower()
         if not _USERNAME.match(username):
             raise ValueError("user name: 2 to 64 lower-case letters, digits, '.', '-' or '_'")
         if role not in ROLES:
             raise ValueError(f"role: one of {', '.join(ROLES)}")
-        check_password_strength(password, username)
+        if password is None:
+            password, must_change = provisional_password(), True
+        elif not must_change:
+            check_password_strength(password, username)
         with self.appdb.connect() as conn:
             if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
                 raise ValueError(f"user {username!r} already exists")
             cursor = conn.execute(
-                "INSERT INTO users (username, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)",
-                (username, display_name.strip(), hash_password(password), role, _now().isoformat(timespec="seconds")),
-            )
+                "INSERT INTO users (username, display_name, password_hash, role, must_change, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (username, display_name.strip(), hash_password(password), role, int(must_change),
+                 _now().isoformat(timespec="seconds")),
+            )  # fmt: skip
             user_id = int(cursor.lastrowid or 0)
         user = self.get(user_id)
         assert user is not None
@@ -212,8 +288,12 @@ class Accounts:
         if user is None:
             raise KeyError(user_id)
         check_password_strength(password, user.username)
+        if self.check_password(user_id, password):
+            raise ValueError("password: the new password must differ from the current one")
         with self.appdb.connect() as conn:
-            conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", (hash_password(password), user_id))
+            conn.execute(
+                "UPDATE users SET password_hash = ?, must_change = 0 WHERE id = ?", (hash_password(password), user_id)
+            )
             conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))  # log out everywhere
 
     def check_password(self, user_id: int, password: str) -> bool:
@@ -240,11 +320,12 @@ class Accounts:
 
     # ---- sessions ------------------------------------------------------------------------------------------------
     def login(self, username: str, password: str, *, client: str = "") -> tuple[User, str] | None:
-        """(user, session token) or None. Five failures in 5 minutes lock the name (and the client) for 5 minutes."""
+        """(user, session token) or None. After 5 failures the name is locked for 15 minutes from the address of the
+        attempts (wrong passwords typed elsewhere do not lock the owner out), as in MedFlow."""
         username = username.strip().lower()
-        keys = [f"user:{username}", f"client:{client}"] if client else [f"user:{username}"]
+        keys = [f"{username}|{client}"]
         if any(self._locked(k) for k in keys):
-            raise PermissionError("too many failed attempts: try again in a few minutes")
+            raise PermissionError("too many failed attempts: try again in 15 minutes")
         with self.appdb.connect() as conn:
             row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
             stored = row["password_hash"] if row else hash_password("timing-equaliser")
@@ -285,7 +366,12 @@ class Accounts:
         with self._lock:
             self._failures.setdefault(key, []).append(time.monotonic())
 
-    def _locked(self, key: str, attempts: int = 5, window_s: float = 300.0) -> bool:
+    def _unlock(self, username: str) -> None:
+        with self._lock:
+            for key in [k for k in self._failures if k.startswith(f"{username}|")]:
+                self._failures.pop(key)
+
+    def _locked(self, key: str, attempts: int = LOCK_ATTEMPTS, window_s: float = LOCK_SECONDS) -> bool:
         with self._lock:
             recent = [t for t in self._failures.get(key, []) if time.monotonic() - t < window_s]
             self._failures[key] = recent

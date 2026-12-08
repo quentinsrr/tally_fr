@@ -7,9 +7,9 @@
 #   ./tally.sh question "…"        poser une question dans le terminal (sans l'interface)
 #   ./tally.sh verifier            modèle Ollama + couche sémantique contrôlés contre la base
 #   ./tally.sh journaux            suivre les journaux du serveur et de l'interface
-#   ./tally.sh admin               créer un administrateur (le premier est demandé au premier démarrage)
+#   ./tally.sh admin               admin bloqué ? remet admin / admin (à changer à la connexion suivante)
 #   ./tally.sh utilisateurs        comptes, rôles et bases ouvertes à chacun
-#   ./tally.sh mot-de-passe NOM    réinitialiser un mot de passe
+#   ./tally.sh mot-de-passe NOM    nouveau mot de passe provisoire (affiché une fois, à changer à la connexion)
 #   ./tally.sh sauvegarder         copier la base de l'application dans instance/backups (aussi fait à chaque démarrage)
 #   ./tally.sh restaurer FICHIER   remettre une sauvegarde en place (application arrêtée)
 #
@@ -98,6 +98,13 @@ compiler_web() {
   ok "interface compilée"
 }
 
+# Compte admin encore au mot de passe initial : le dire (comme MedFlow, admin / admin à changer).
+premiere_connexion() {
+  if (cd "$RACINE" && "$TALLY" users list 2>/dev/null) | grep -qE '^admin +admin .*provisional'; then
+    echo "Première connexion : identifiant admin, mot de passe admin (à changer aussitôt)."
+  fi
+}
+
 demarrer() {
   prerequis
   mkdir -p "$RUN"
@@ -117,11 +124,6 @@ demarrer() {
     info "première connexion : import de la base du profil…"
     (cd "$RACINE" && "$TALLY" connections import --id principale --name "Base principale") \
       || echec "import impossible : vérifier le profil ${PROFIL#"$RACINE"/}"
-  fi
-  if [[ -z "$(cd "$RACINE" && "$TALLY" users list 2>/dev/null | grep -E '^[a-z0-9._-]+ +admin ')" ]]; then
-    [[ -t 0 ]] || echec "aucun administrateur : lancer ./tally.sh admin pour créer le premier compte"
-    info "aucun compte : création du premier administrateur"
-    (cd "$RACINE" && "$TALLY" users create-admin) || echec "administrateur non créé"
   fi
   echo "Démarrage"
   if en_marche api; then ok "serveur déjà lancé"
@@ -150,9 +152,11 @@ demarrer() {
   echo
   if $prod; then
     echo "Prêt (production). Accès par l'adresse HTTPS du proxy (docs/deploiement.md) ; arrêt : ./tally.sh arreter"
+    premiere_connexion
     return
   fi
   echo "Prêt. Ouvrir http://127.0.0.1:$PORT_WEB  (arrêt : ./tally.sh arreter)"
+  premiere_connexion
   echo "Avec le modèle local, compter 1 à 3 minutes par question."
 }
 
@@ -185,9 +189,9 @@ case "${1:-aide}" in
   etat|status)    etat ;;
   question|ask)   shift; [[ $# -gt 0 ]] || echec 'usage : ./tally.sh question "Chiffre d'\''affaires par mois en 2026"'
                   prerequis >/dev/null; cd "$RACINE"; exec "$TALLY" ask "$*" ;;
-  admin)          cd "$RACINE"; exec "$TALLY" users create-admin ;;
+  admin)          cd "$RACINE"; exec "$TALLY" users reset-admin ;;
   utilisateurs)   cd "$RACINE"; exec "$TALLY" users list ;;
-  mot-de-passe)   shift; cd "$RACINE"; exec "$TALLY" users set-password "${1:?usage : ./tally.sh mot-de-passe NOM}" ;;
+  mot-de-passe)   shift; cd "$RACINE"; exec "$TALLY" users reset-password "${1:?usage : ./tally.sh mot-de-passe NOM}" ;;
   sauvegarder)    cd "$RACINE"; exec "$TALLY" backup create ;;
   restaurer)      shift; [[ $# -gt 0 ]] || { "$TALLY" backup list; echec "usage : ./tally.sh restaurer instance/backups/tally-….db"; }
                   en_marche api && echec "arrêter d'abord l'application : ./tally.sh arreter"

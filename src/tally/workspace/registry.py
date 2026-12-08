@@ -77,6 +77,8 @@ class Workspace:
             log.warning("settings.overrides_ignored", error=str(exc)[:300])
             self.settings = settings
         self.accounts = Accounts(self.appdb, session_hours=self.settings.session_hours)
+        if self.accounts.ensure_admin():
+            log.warning("accounts.initial_admin", hint="log in as admin / admin and choose a password")
         self._services: dict[str, Services] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()

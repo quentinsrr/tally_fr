@@ -39,12 +39,25 @@ au premier démarrage.
 ## 3. Premier démarrage
 
 ```bash
-./tally.sh admin        # crée le premier administrateur (mot de passe demandé, 10 caractères au moins)
 ./tally.sh demarrer     # compile l'interface la première fois (une minute), sauvegarde, lance l'API et l'interface
 ./tally.sh etat
 ```
 
 En mode production, l'interface est recompilée automatiquement quand son code change.
+
+**Comptes** (comme dans MedFlow) :
+
+- Au premier démarrage, Tally crée le compte **`admin`, mot de passe `admin`**. À la première connexion, il faut en
+  choisir un autre avant de pouvoir faire quoi que ce soit : se connecter tout de suite après l'installation.
+- Les administrateurs créent les comptes dans l'écran **Utilisateurs**. Tally génère un **mot de passe provisoire**,
+  affiché une seule fois, à transmettre par un canal sûr. La personne choisit le sien à sa première connexion.
+  « Réinitialiser le mot de passe » donne un nouveau mot de passe provisoire.
+- Mots de passe : 12 caractères au moins, sans l'identifiant, au moins 5 caractères différents. Ils sont hachés
+  (scrypt) et ne sont jamais journalisés.
+- Après 5 échecs, l'identifiant est bloqué 15 minutes depuis l'adresse des essais (des essais faux depuis un autre poste
+  ne bloquent pas le titulaire).
+- Admin bloqué ou oublié, sur le serveur : `./tally.sh admin` remet `admin` / `admin` (à changer à la connexion
+  suivante) ; `./tally.sh mot-de-passe NOM` affiche un nouveau mot de passe provisoire.
 
 ## 4. HTTPS avec Caddy
 
@@ -135,4 +148,4 @@ La base de l'application se met à jour seule au démarrage (colonnes et tables 
 - [ ] Caddy en HTTPS ; les ports 3000 et 8000 ne sont pas joignables depuis le réseau
 - [ ] comptes de base de données en lecture seule (le test de connexion signale les droits d'écriture)
 - [ ] sauvegarde quotidienne recopiée ailleurs ; restauration essayée une fois
-- [ ] un administrateur de secours (deux comptes admin)
+- [ ] mot de passe d'`admin` changé dès l'installation ; un administrateur de secours (deux comptes admin)

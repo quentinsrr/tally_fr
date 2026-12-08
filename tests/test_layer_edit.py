@@ -77,9 +77,9 @@ def test_descriptions_and_synonyms_are_written_and_removed() -> None:
 def client(seeded: Settings, tmp_path: Path) -> Iterator[TestClient]:
     settings = make_settings(instance_dir=tmp_path / "instance", seed_demo=False)
     workspace = Workspace(settings)
-    workspace.accounts.create("admin", "un-mot-de-passe-long", "admin")
+    workspace.accounts.create("chef", "un-mot-de-passe-long", "admin")
     with TestClient(create_app(settings=settings, workspace=workspace)) as c:
-        c.post("/api/auth/login", json={"username": "admin", "password": "un-mot-de-passe-long"})
+        c.post("/api/auth/login", json={"username": "chef", "password": "un-mot-de-passe-long"})
         c.post("/api/connections", json=_pg_form())
         layer = (LUMORA / "semantic_layer.yaml").read_text(encoding="utf-8")
         assert c.put("/api/connections/lumora/layer", json={"yaml": layer}).json()["saved"]
@@ -118,7 +118,7 @@ def test_hidden_tables_and_marked_columns_are_refused(client: TestClient) -> Non
 def test_layer_versions_dry_run_and_restore(client: TestClient) -> None:
     base = "/api/connections/lumora/layer"
     first = client.get(f"{base}/versions").json()["versions"]
-    assert [v["source"] for v in first] == ["editor"] and first[0]["author"] == "admin"
+    assert [v["source"] for v in first] == ["editor"] and first[0]["author"] == "chef"
     original = client.get(base).json()["yaml"]
 
     checked = client.put(base, json={"yaml": original + "\njoins: [[orders.nope, customers.id]]\n", "dry_run": True})

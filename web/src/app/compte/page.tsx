@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 
-import { useSession } from "@/components/Session";
+import { passwordProblem, useSession } from "@/components/Session";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/format";
 
@@ -21,7 +21,7 @@ export default function AccountPage() {
       setMessage({ ok: true, text: "Mot de passe changé : reconnectez-vous." });
       setTimeout(() => window.dispatchEvent(new Event("tally:unauthorized")), 1500); // sessions were closed
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setMessage({ ok: false, text: passwordProblem(e instanceof Error ? e.message : String(e)) });
     }
   };
 
@@ -37,7 +37,7 @@ export default function AccountPage() {
         <h2 className="text-[13px] font-semibold">Changer de mot de passe</h2>
         {[
           ["Mot de passe actuel", current, setCurrent, "current-password"],
-          ["Nouveau mot de passe (10 caractères au moins)", next, setNext, "new-password"],
+          ["Nouveau mot de passe (12 caractères au moins)", next, setNext, "new-password"],
           ["Nouveau mot de passe, une seconde fois", again, setAgain, "new-password"],
         ].map(([label, value, set, auto]) => (
           <label key={label as string} className="block text-[12.5px] text-zinc-700">{label as string}

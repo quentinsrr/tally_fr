@@ -83,8 +83,12 @@ def test_repeated_failures_lock_the_account(appdb: AppDatabase) -> None:
     accounts.create("bob", PASSWORD)
     for _ in range(5):
         assert accounts.login("bob", "wrong", client="10.0.0.1") is None
-    with pytest.raises(PermissionError):
-        accounts.login("bob", PASSWORD, client="10.0.0.2")  # the right password too, for a while
+    with pytest.raises(PermissionError, match="15 minutes"):
+        accounts.login("bob", PASSWORD, client="10.0.0.1")  # the right password too, for a while
+    # Wrong passwords typed on another computer do not lock the owner out (as in MedFlow).
+    assert accounts.login("bob", PASSWORD, client="10.0.0.2") is not None
+    accounts.reset_password(accounts.users()[0].id)  # an administrator's reset unlocks the name
+    assert accounts.login("bob", "wrong", client="10.0.0.1") is None
 
 
 def test_history_is_private_and_survives_restarts(appdb: AppDatabase) -> None:
@@ -121,6 +125,16 @@ def server(seeded: Settings, tmp_path: Path) -> Iterator[tuple[TestClient, Works
         yield client, workspace
 
 
+def _first_login(client: TestClient, username: str, provisional: str) -> None:
+    """A provisional password allows nothing but choosing one's own password."""
+    _login(client, username, provisional)
+    assert client.get("/api/auth/me").json()["must_change"] is True
+    assert client.get("/api/connections").status_code == 403
+    assert client.post("/api/auth/password", json={"current": provisional, "new": PASSWORD}).status_code == 204
+    _login(client, username)
+    assert client.get("/api/auth/me").json()["must_change"] is False
+
+
 def _login(client: TestClient, username: str, password: str = PASSWORD) -> None:
     client.cookies.clear()
     response = client.post("/api/auth/login", json={"username": username, "password": password})
@@ -130,13 +144,13 @@ def _login(client: TestClient, username: str, password: str = PASSWORD) -> None:
 @pytest.mark.db
 def test_api_roles_and_per_database_access(server: tuple[TestClient, Workspace]) -> None:
     client, workspace = server
-    first = client.get("/api/auth/me")
-    assert first.status_code == 401 and "create the first administrator" in first.json()["detail"]
-    workspace.accounts.create("admin", PASSWORD, "admin")
+    # A new install has admin / admin, to be changed at the first login (as in MedFlow).
     assert client.get("/api/auth/me").json()["detail"] == "login required"
     assert client.post("/api/auth/login", json={"username": "admin", "password": "nope"}).status_code == 401
-
-    _login(client, "admin")
+    _login(client, "admin", "admin")
+    assert client.post("/api/auth/password", json={"current": "admin", "new": "admin"}).status_code == 422
+    _first_login(client, "admin", "admin")
+    assert not workspace.accounts.ensure_admin()  # there is an administrator now: nothing reset
     cookie = next(c for c in client.cookies.jar if c.name == "tally_session")
     assert cookie.has_nonstandard_attr("HttpOnly")
     assert client.get("/api/auth/me").json()["role"] == "admin"
@@ -144,14 +158,16 @@ def test_api_roles_and_per_database_access(server: tuple[TestClient, Workspace])
     assert client.post("/api/connections", json=_pg_form(id="autre", name="Autre")).status_code == 201
     layer = (LUMORA / "semantic_layer.yaml").read_text(encoding="utf-8")
     assert client.put("/api/connections/lumora/layer", json={"yaml": layer}).json()["saved"] is True
-    created = client.post("/api/users", json={"username": "alice", "password": PASSWORD, "connections": ["lumora"]})
+    created = client.post("/api/users", json={"username": "alice", "connections": ["lumora"]})
     assert created.status_code == 201 and created.json()["connections"] == ["lumora"]
-    assert client.post("/api/users", json={"username": "bob", "password": "short"}).status_code == 422
-    bob = client.post("/api/users", json={"username": "bob", "password": PASSWORD}).json()
+    alice_provisional = created.json()["provisional_password"]
+    assert len(alice_provisional) >= 12 and created.json()["must_change"] is True
+    assert client.post("/api/users", json={"username": "alice"}).status_code == 422
+    bob = client.post("/api/users", json={"username": "bob"}).json()
     admin_answer = client.post("/api/ask", json={"question": HERO}, params={"connection": "lumora"}).json()
     assert admin_answer["status"] == "answered"
 
-    _login(client, "alice")
+    _first_login(client, "alice", alice_provisional)
     listed = client.get("/api/connections").json()
     assert listed == {"default": "lumora", "connections": [{"id": "lumora", "name": "Lumora (démo)",
                                                             "dialect": "postgres"}]}  # fmt: skip
@@ -177,9 +193,11 @@ def test_api_roles_and_per_database_access(server: tuple[TestClient, Workspace])
         client.post("/api/auth/password", json={"current": PASSWORD, "new": "nouveau-mot-de-passe"}).status_code == 204
     )
 
-    _login(client, "bob")
+    _first_login(client, "bob", bob["provisional_password"])
     assert client.get("/health").status_code == 403  # no database open to bob yet
     _login(client, "admin")
+    reset = client.put(f"/api/users/{bob['id']}", json={"reset_password": True}).json()
+    assert reset["must_change"] is True and reset["provisional_password"] != bob["provisional_password"]
     audit = client.get("/api/audit", params={"connection": "lumora"}).json()
     assert {r["username"] for r in audit} == {"admin", "alice"}
     assert client.put(f"/api/users/{bob['id']}", json={"connections": ["autre"]}).json()["connections"] == ["autre"]
@@ -187,3 +205,33 @@ def test_api_roles_and_per_database_access(server: tuple[TestClient, Workspace])
     assert client.delete(f"/api/users/{me['id']}").status_code == 422
     assert client.post("/api/auth/logout").status_code == 204
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_initial_admin_provisional_passwords_and_rules(appdb: AppDatabase) -> None:
+    accounts = Accounts(appdb)
+    assert accounts.ensure_admin() and not accounts.ensure_admin()
+    admin = accounts.users()[0]
+    assert (admin.username, admin.role, admin.must_change) == ("admin", "admin", True)
+    assert accounts.login("admin", "admin") is not None
+    for bad, reason in (("court", "12"), ("aaaaaaaaaaaaaaa", "repetitive"), ("mon-admin-2026!", "user name")):
+        with pytest.raises(ValueError, match=reason):
+            accounts.set_password(admin.id, bad)
+    with pytest.raises(ValueError, match="password"):
+        accounts.set_password(admin.id, "admin")
+    accounts.set_password(admin.id, PASSWORD)
+    with pytest.raises(ValueError, match="differ"):
+        accounts.set_password(admin.id, PASSWORD)
+    assert not accounts.get(admin.id).must_change  # type: ignore[union-attr]
+
+    alice, provisional = accounts.invite("alice")
+    assert alice.must_change and accounts.login("alice", provisional) is not None
+    second = accounts.reset_password(alice.id)
+    assert second != provisional and accounts.login("alice", provisional) is None
+
+    # Locked out: reset-admin puts admin / admin back, as an administrator, active.
+    accounts.update(alice.id, role="admin")
+    accounts.update(admin.id, active=False, role="user")
+    accounts.reset_admin()
+    again = accounts.get(admin.id)
+    assert again is not None and again.is_admin and again.active and again.must_change
+    assert accounts.login("admin", "admin") is not None

@@ -698,35 +698,11 @@ def _accounts() -> Any:
     return Workspace(_settings()).accounts
 
 
-def _new_password(username: str) -> str:
-    from tally.workspace.accounts import check_password_strength
-
-    while True:
-        password = typer.prompt("Password (10 characters at least)", hide_input=True)
-        if typer.prompt("Again", hide_input=True) != password:
-            err.print("[red]the two passwords differ[/red]")
-            continue
-        try:
-            check_password_strength(password, username)
-        except ValueError as exc:
-            err.print(f"[red]{exc}[/red]")
-            continue
-        return str(password)
-
-
-@users_app.command("create-admin")
-def users_create_admin(
-    username: Annotated[str, typer.Option(prompt="Administrator user name")],
-    display_name: Annotated[str, typer.Option(help="Name shown in the web UI.")] = "",
-) -> None:
-    """Create an administrator (the first one is needed before anyone can log in). The password is asked twice."""
-    accounts = _accounts()
-    try:
-        user = accounts.create(username, _new_password(username.strip().lower()), "admin", display_name)
-    except ValueError as exc:
-        err.print(f"[red]{exc}[/red]")
-        raise typer.Exit(1) from exc
-    console.print(f"[green]administrator {user.username} created[/green]")
+@users_app.command("reset-admin")
+def users_reset_admin() -> None:
+    """Locked out? The admin account gets the password admin again (to change at the next login), as in MedFlow."""
+    _accounts().reset_admin()
+    console.print("[green]admin / admin: log in and choose a new password[/green]")
 
 
 @users_app.command("list")
@@ -734,23 +710,22 @@ def users_list() -> None:
     """Accounts, roles and the databases each user may query."""
     users = _accounts().users()
     if not users:
-        console.print("no account yet: tally users create-admin")
+        console.print("no account yet: the first start creates admin / admin")
     for u in users:
-        state = "" if u.active else "  (disabled)"
+        state = ("" if u.active else "  (disabled)") + ("  (provisional password)" if u.must_change else "")
         access = "all databases" if u.is_admin else (", ".join(u.connections) or "no database")
         print(f"{u.username:<20} {u.role:<6} {access}{state}")
 
 
-@users_app.command("set-password")
-def users_set_password(username: Annotated[str, typer.Argument(help="User name.")]) -> None:
-    """Reset a password (forgotten password, locked-out administrator). Logs the user out everywhere."""
+@users_app.command("reset-password")
+def users_reset_password(username: Annotated[str, typer.Argument(help="User name.")]) -> None:
+    """A new provisional password (printed once), to change at the next login. Logs the user out everywhere."""
     accounts = _accounts()
     user = next((u for u in accounts.users() if u.username == username.strip().lower()), None)
     if user is None:
         err.print(f"[red]unknown user {username!r}[/red]")
         raise typer.Exit(1)
-    accounts.set_password(user.id, _new_password(user.username))
-    console.print(f"[green]password of {user.username} changed[/green]")
+    print(f"provisional password of {user.username}: {accounts.reset_password(user.id)}")
 
 
 backup_app = typer.Typer(help="Backups of the application database (instance/tally.db).", no_args_is_help=True)

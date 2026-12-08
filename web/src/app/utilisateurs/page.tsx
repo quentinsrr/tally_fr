@@ -6,13 +6,14 @@ import { useSession } from "@/components/Session";
 import { api, type UserRow } from "@/lib/api";
 import { cn } from "@/lib/format";
 
-const EMPTY = { username: "", display_name: "", password: "", role: "user", connections: [] as string[] };
+const EMPTY = { username: "", display_name: "", role: "user", connections: [] as string[] };
 
 export default function UsersPage() {
   const { me, connections } = useSession();
   const [users, setUsers] = useState<UserRow[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [provisional, setProvisional] = useState<{ username: string; password: string; created: boolean } | null>(null);
 
   const load = useCallback(() => {
     api.users().then(setUsers, (e: unknown) => setMessage({ ok: false, text: String(e) }));
@@ -33,7 +34,12 @@ export default function UsersPage() {
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (await run(() => api.createUser(form), `Compte ${form.username} créé.`)) setForm(EMPTY);
+    let password = "";
+    const ok = await run(async () => { password = (await api.createUser(form)).provisional_password ?? ""; }, `Compte ${form.username} créé.`);
+    if (ok) {
+      setProvisional({ username: form.username.trim().toLowerCase(), password, created: true });
+      setForm(EMPTY);
+    }
   };
 
   const toggleAccess = (user: UserRow, id: string) => {
@@ -41,9 +47,13 @@ export default function UsersPage() {
     void run(() => api.updateUser(user.id, { connections: next }), `Accès de ${user.username} mis à jour.`);
   };
 
-  const resetPassword = (user: UserRow) => {
-    const password = window.prompt(`Nouveau mot de passe pour ${user.username} (10 caractères au moins) :`);
-    if (password) void run(() => api.updateUser(user.id, { password }), `Mot de passe de ${user.username} changé.`);
+  const resetPassword = async (user: UserRow) => {
+    if (!window.confirm(`Donner un nouveau mot de passe provisoire à ${user.username} ? Son mot de passe actuel ne marchera plus.`)) return;
+    let password = "";
+    const ok = await run(async () => {
+      password = (await api.updateUser(user.id, { reset_password: true })).provisional_password ?? "";
+    }, `Mot de passe de ${user.username} réinitialisé.`);
+    if (ok) setProvisional({ username: user.username, password, created: false });
   };
 
   if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">Réservé aux administrateurs.</p>;
@@ -63,6 +73,22 @@ export default function UsersPage() {
         </p>
       )}
 
+      {provisional && (
+        <div className="max-w-3xl rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
+          <div className="font-medium">Mot de passe provisoire de {provisional.username}, affiché une seule fois :</div>
+          <div className="mt-2 flex items-center gap-2">
+            <code className="rounded bg-white px-2 py-1 font-mono text-[14px] select-all">{provisional.password}</code>
+            <button type="button" onClick={() => void navigator.clipboard?.writeText(provisional.password)}
+              className="rounded border border-amber-400 px-2 py-0.5 text-[12px] hover:bg-amber-100">Copier</button>
+            <button type="button" onClick={() => setProvisional(null)} className="ml-auto text-[12px] underline">C’est noté</button>
+          </div>
+          <p className="mt-2 text-[12px]">
+            À transmettre à la personne par un canal sûr. À sa {provisional.created ? "première" : "prochaine"} connexion, elle devra
+            choisir son propre mot de passe avant de pouvoir faire quoi que ce soit.
+          </p>
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-lg border border-line bg-white">
         <table className="w-full text-left text-[13px]">
           <thead className="bg-zinc-50 text-[11.5px] text-zinc-500">
@@ -80,6 +106,7 @@ export default function UsersPage() {
                 <td className="px-3 py-2">
                   <div className="font-medium">{u.display_name}</div>
                   <div className="font-mono text-[11.5px] text-zinc-500">{u.username}</div>
+                  {u.must_change && <div className="text-[11px] text-amber-700">mot de passe provisoire</div>}
                 </td>
                 <td className="px-3 py-2">
                   <select value={u.role} disabled={u.id === me.id}
@@ -113,8 +140,8 @@ export default function UsersPage() {
                   </button>
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => resetPassword(u)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">
-                    Mot de passe
+                  <button type="button" onClick={() => void resetPassword(u)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">
+                    Réinitialiser le mot de passe
                   </button>
                   {u.id !== me.id && (
                     <button type="button"
@@ -141,10 +168,6 @@ export default function UsersPage() {
             <input value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })}
               className="mt-1 w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-[13.5px]" />
           </label>
-          <label className="text-[12.5px] text-zinc-700">Mot de passe provisoire (10 caractères au moins)
-            <input required type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })}
-              className="mt-1 w-full rounded-md border border-zinc-300 px-2.5 py-1.5 text-[13.5px]" />
-          </label>
           <label className="text-[12.5px] text-zinc-700">Rôle
             <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}
               className="mt-1 w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-[13.5px]">
@@ -167,7 +190,8 @@ export default function UsersPage() {
             </div>
           </fieldset>
         )}
-        <button type="submit" className="mt-4 rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft">Créer le compte</button>
+        <p className="mt-3 text-[12px] text-zinc-500">Tally génère un mot de passe provisoire, affiché une fois ; la personne choisit le sien à sa première connexion.</p>
+        <button type="submit" className="mt-3 rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft">Créer le compte</button>
       </form>
     </div>
   );

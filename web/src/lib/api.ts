@@ -273,6 +273,7 @@ export type Me = {
   role: "admin" | "user";
   connections?: string[];
   accounts: boolean;
+  must_change?: boolean;
 };
 
 export type UserRow = {
@@ -283,6 +284,8 @@ export type UserRow = {
   active: boolean;
   created_at: string;
   connections: string[];
+  must_change: boolean;
+  provisional_password?: string;
 };
 
 export type ConnectionSummary = { id: string; name: string; dialect: string; host?: string; port?: number;
@@ -324,9 +327,9 @@ export const api = {
   changePassword: (current: string, next: string) => json<void>("/api/auth/password", send("POST", { current, new: next })),
   connections: () => json<ConnectionList>("/api/connections"),
   users: () => json<UserRow[]>("/api/users"),
-  createUser: (body: { username: string; password: string; role: string; display_name: string; connections: string[] }) =>
+  createUser: (body: { username: string; role: string; display_name: string; connections: string[] }) =>
     json<UserRow>("/api/users", send("POST", body)),
-  updateUser: (id: number, body: Partial<{ role: string; active: boolean; display_name: string; connections: string[]; password: string }>) =>
+  updateUser: (id: number, body: Partial<{ role: string; active: boolean; display_name: string; connections: string[]; reset_password: boolean }>) =>
     json<UserRow>(`/api/users/${id}`, send("PUT", body)),
   deleteUser: (id: number) => json<void>(`/api/users/${id}`, send("DELETE")),
   settings: () => json<ServerSettings>("/api/settings"),

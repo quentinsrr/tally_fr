@@ -27,7 +27,6 @@ export function Session({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
   const [connection, setConnection] = useState("");
-  const [setupNeeded, setSetupNeeded] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -44,8 +43,7 @@ export function Session({ children }: { children: ReactNode }) {
       setConnections(list);
       setConnection(chosen);
       setMe(who);
-    } catch (error) {
-      setSetupNeeded(error instanceof ApiError && error.message.includes("first administrator"));
+    } catch {
       setMe(null);
     }
   }, []);
@@ -59,7 +57,8 @@ export function Session({ children }: { children: ReactNode }) {
   }, [load]);
 
   if (me === undefined) return <div className="flex min-h-screen flex-1 items-center justify-center text-[13px] text-zinc-500">Chargement…</div>;
-  if (me === null) return <Login onDone={() => void load()} setupNeeded={setupNeeded} />;
+  if (me === null) return <Login onDone={() => void load()} />;
+  if (me.must_change) return <FirstPassword username={me.username} onDone={() => void load()} />;
 
   const value: SessionValue = {
     me,
@@ -79,7 +78,73 @@ export function Session({ children }: { children: ReactNode }) {
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
-function Login({ onDone, setupNeeded }: { onDone: () => void; setupNeeded: boolean }) {
+/** The API's reasons, in French. */
+export function passwordProblem(message: string): string {
+  if (message.includes("at least")) return "Au moins 12 caractères.";
+  if (message.includes("user name")) return "Le mot de passe ne doit pas contenir l’identifiant (ni être « admin »).";
+  if (message.includes("repetitive")) return "Trop répétitif : au moins 5 caractères différents.";
+  if (message.includes("differ")) return "Le nouveau mot de passe doit différer de l’actuel.";
+  if (message.includes("current password")) return "Mot de passe actuel incorrect.";
+  return message;
+}
+
+/** A provisional password (new account, reset, or admin / admin at installation) allows nothing else, as in MedFlow. */
+function FirstPassword({ username, onDone }: { username: string; onDone: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (next !== again) return setError("Les deux saisies diffèrent.");
+    setBusy(true);
+    setError("");
+    try {
+      await api.changePassword(current, next);
+      await api.login(username, next); // the change closed every session, this one included
+      onDone();
+    } catch (err) {
+      setError(passwordProblem(err instanceof Error ? err.message : String(err)));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = (label: string, value: string, set: (v: string) => void, auto: string) => (
+    <label className="mt-4 block text-[12.5px] font-medium text-zinc-700">
+      {label}
+      <input type="password" value={value} onChange={(e) => set(e.target.value)} autoComplete={auto} required
+        className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 text-[14px] outline-none focus:border-zinc-500" />
+    </label>
+  );
+
+  return (
+    <div className="flex min-h-screen flex-1 items-center justify-center bg-paper px-4">
+      <form onSubmit={(e) => void submit(e)} className="w-full max-w-sm rounded-xl border border-line bg-white px-7 py-8 shadow-sm">
+        <div className="text-[17px] font-semibold tracking-tight">Choisissez votre mot de passe</div>
+        <p className="mt-1 text-[12.5px] text-zinc-500">
+          {username === "admin" ? "Le compte admin a encore son mot de passe d’installation." : "Votre mot de passe est provisoire."}{" "}
+          Choisissez le vôtre pour continuer : 12 caractères au moins, sans votre identifiant.
+        </p>
+        <input type="text" value={username} autoComplete="username" readOnly hidden />
+        {field(username === "admin" ? "Mot de passe actuel (admin)" : "Mot de passe provisoire", current, setCurrent, "current-password")}
+        {field("Nouveau mot de passe", next, setNext, "new-password")}
+        {field("Nouveau mot de passe, une seconde fois", again, setAgain, "new-password")}
+        {error && <p className="mt-4 text-[13px] text-red-700">{error}</p>}
+        <button type="submit" disabled={busy}
+          className="mt-6 w-full rounded-md bg-ink py-2 text-[14px] font-medium text-white hover:bg-ink-soft disabled:opacity-50">
+          {busy ? "Enregistrement…" : "Enregistrer et continuer"}
+        </button>
+        <button type="button" onClick={() => void api.logout().finally(() => window.location.reload())}
+          className="mt-2 w-full text-[12.5px] text-zinc-500 hover:text-zinc-800">Se déconnecter</button>
+      </form>
+    </div>
+  );
+}
+
+function Login({ onDone }: { onDone: () => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -97,7 +162,7 @@ function Login({ onDone, setupNeeded }: { onDone: () => void; setupNeeded: boole
         err instanceof ApiError && err.status === 401
           ? "Identifiant ou mot de passe incorrect."
           : err instanceof ApiError && err.status === 429
-            ? "Trop d’essais manqués : réessayez dans quelques minutes."
+            ? "Trop d’essais manqués : réessayez dans 15 minutes."
             : `Connexion impossible : ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
@@ -115,11 +180,7 @@ function Login({ onDone, setupNeeded }: { onDone: () => void; setupNeeded: boole
             <div className="text-[12px] text-zinc-500">Connexion</div>
           </div>
         </div>
-        {setupNeeded ? (
-          <p className="rounded-md bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
-            Aucun compte n’existe encore. Sur le serveur, créer le premier administrateur avec <code>./tally.sh admin</code>.
-          </p>
-        ) : (
+        {(
           <>
             <label className="block text-[12.5px] font-medium text-zinc-700">
               Identifiant

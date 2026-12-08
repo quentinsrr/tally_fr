@@ -23,10 +23,10 @@ def workspace(tmp_path: Path) -> Workspace:
 
 @pytest.fixture
 def admin(workspace: Workspace) -> Iterator[TestClient]:
-    workspace.accounts.create("admin", "un-mot-de-passe-long", "admin")
+    workspace.accounts.create("chef", "un-mot-de-passe-long", "admin")
     workspace.accounts.create("bob", "un-autre-mot-de-passe", "user")
     with TestClient(create_app(settings=workspace.settings, workspace=workspace)) as client:
-        assert client.post("/api/auth/login", json={"username": "admin", "password": "un-mot-de-passe-long"}).is_success
+        assert client.post("/api/auth/login", json={"username": "chef", "password": "un-mot-de-passe-long"}).is_success
         yield client
 
 
@@ -70,7 +70,7 @@ def test_backup_from_the_api(admin: TestClient, workspace: Workspace) -> None:
     path = workspace.settings.instance_dir / "backups" / created.json()["name"]
     assert path.stat().st_mode & 0o777 == 0o600
     with sqlite3.connect(path) as conn:
-        assert conn.execute("SELECT count(*) FROM users").fetchone() == (2,)
+        assert conn.execute("SELECT count(*) FROM users").fetchone() == (3,)  # with the initial admin
 
 
 def test_backups_rotate_and_restore_keeps_a_safety_copy(workspace: Workspace, tmp_path: Path) -> None:
@@ -86,9 +86,9 @@ def test_backups_rotate_and_restore_keeps_a_safety_copy(workspace: Workspace, tm
     safety = restore_backup(kept, database, directory)
     assert safety is not None and safety.exists()
     names = {u.username for u in Workspace(workspace.base_settings).accounts.users()}
-    assert names == {"before"}
+    assert names == {"admin", "before"}
     with sqlite3.connect(safety) as conn:  # what was replaced can still be put back
-        assert {r[0] for r in conn.execute("SELECT username FROM users")} == {"before", "after"}
+        assert {r[0] for r in conn.execute("SELECT username FROM users")} == {"admin", "before", "after"}
 
     junk = tmp_path / "junk.db"
     junk.write_bytes(b"not a database at all")

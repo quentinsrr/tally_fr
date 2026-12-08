@@ -108,10 +108,10 @@ def _pg_form(**overrides: object) -> dict[str, object]:
 def client(seeded: Settings, tmp_path: Path) -> Iterator[TestClient]:
     settings = make_settings(instance_dir=tmp_path / "instance", seed_demo=False)
     workspace = Workspace(settings)
-    workspace.accounts.create("admin", "un-mot-de-passe-long", "admin")
+    workspace.accounts.create("chef", "un-mot-de-passe-long", "admin")
     with TestClient(create_app(settings=settings, workspace=workspace)) as c:
         assert c.get("/api/connections").status_code == 401
-        assert c.post("/api/auth/login", json={"username": "admin", "password": "un-mot-de-passe-long"}).is_success
+        assert c.post("/api/auth/login", json={"username": "chef", "password": "un-mot-de-passe-long"}).is_success
         yield c
 
 
