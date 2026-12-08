@@ -7,16 +7,20 @@ import { useEffect, useState } from "react";
 import { api, type Health } from "@/lib/api";
 import { cn, setReporting, shortModel } from "@/lib/format";
 import { AskIcon, AuditIcon, EvalIcon, LogoMark, SchemaIcon, ShieldIcon } from "./icons";
+import { useSession } from "./Session";
 
 const NAV = [
-  { href: "/", label: "Demander", icon: AskIcon },
-  { href: "/schema", label: "Schéma et couche sémantique", icon: SchemaIcon },
-  { href: "/eval", label: "Évaluation", icon: EvalIcon },
-  { href: "/audit", label: "Journal d'audit", icon: AuditIcon },
+  { href: "/", label: "Demander", icon: AskIcon, admin: false },
+  { href: "/schema", label: "Schéma et couche sémantique", icon: SchemaIcon, admin: false },
+  { href: "/eval", label: "Évaluation", icon: EvalIcon, admin: true },
+  { href: "/audit", label: "Journal d'audit", icon: AuditIcon, admin: false },
+  { href: "/utilisateurs", label: "Utilisateurs", icon: ShieldIcon, admin: true },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { me, connections, connection, chooseConnection, logout } = useSession();
+  const isAdmin = me.role === "admin";
   const [health, setHealth] = useState<Health | null>(null);
   useEffect(() => {
     api.health().then(
@@ -39,7 +43,7 @@ export function Sidebar() {
         </span>
       </Link>
       <nav className="flex flex-col gap-0.5 px-3">
-        {NAV.map(({ href, label, icon: Icon }) => (
+        {NAV.filter((item) => isAdmin || !item.admin).map(({ href, label, icon: Icon }) => (
           <Link
             key={href}
             href={href}
@@ -53,7 +57,25 @@ export function Sidebar() {
           </Link>
         ))}
       </nav>
+      {connections.length > 0 && (
+        <label className="mx-5 mt-6 block text-[12px] text-zinc-500">
+          Base interrogée
+          <select value={connection} onChange={(e) => chooseConnection(e.target.value)}
+            className="mt-1 w-full rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-[13px] text-zinc-100 outline-none">
+            {connections.map((c) => <option key={c.id} value={c.id} className="text-zinc-900">{c.name}</option>)}
+          </select>
+        </label>
+      )}
       <div className="mt-auto space-y-3 border-t border-white/10 px-5 py-5 text-[12px]">
+        {me.accounts && (
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium text-zinc-200">{me.display_name || me.username}</div>
+              <div className="text-zinc-500">{isAdmin ? "administrateur" : "utilisateur"} · <Link href="/compte" className="hover:text-zinc-200">mon compte</Link></div>
+            </div>
+            <button type="button" onClick={logout} className="rounded px-2 py-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-100">Déconnexion</button>
+          </div>
+        )}
         {health ? (
           <>
             <div>

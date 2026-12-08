@@ -1,6 +1,6 @@
 """Administration of the business databases: connections (encrypted passwords) and their semantic layers.
 
-Step 1 of the multi-database work: no accounts yet, so the API must only listen on 127.0.0.1 (tally.sh does).
+Everything here except the list is for administrators (api/auth.py).
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import yaml
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
+from tally.api.auth import Admin, CurrentUser
 from tally.schema.semantic import parse_semantic_layer
 from tally.services import introspect_schema, layer_problems
 from tally.workspace.appdb import DEFAULT_PORTS, Connection
@@ -62,15 +63,18 @@ def connection_routes() -> APIRouter:
     router = APIRouter(prefix="/api/connections", tags=["connections"])
 
     @router.get("")
-    def list_connections(request: Request) -> dict[str, Any]:
+    def list_connections(request: Request, user: CurrentUser) -> dict[str, Any]:
+        """Administrators get every connection's settings; users only the name of the databases open to them."""
         workspace = _workspace(request)
-        return {
-            "default": workspace.default_id(),
-            "connections": [c.public() for c in workspace.appdb.connections()],
-        }
+        rows = [c for c in workspace.appdb.connections() if user is None or user.can_use(c.id)]
+        if user is None or user.is_admin:
+            items = [c.public() for c in rows]
+        else:
+            items = [{"id": c.id, "name": c.name, "dialect": c.dialect} for c in rows]
+        return {"default": rows[0].id if rows else None, "connections": items}
 
     @router.post("", status_code=201)
-    def create(request: Request, body: ConnectionIn) -> dict[str, Any]:
+    def create(request: Request, admin: Admin, body: ConnectionIn) -> dict[str, Any]:
         workspace = _workspace(request)
         if workspace.appdb.get(body.id.strip().lower()) is not None:
             raise HTTPException(409, f"a connection {body.id!r} already exists")
@@ -80,7 +84,7 @@ def connection_routes() -> APIRouter:
             raise HTTPException(422, str(exc)) from exc
 
     @router.put("/{connection_id}")
-    def update(request: Request, connection_id: str, body: ConnectionIn) -> dict[str, Any]:
+    def update(request: Request, admin: Admin, connection_id: str, body: ConnectionIn) -> dict[str, Any]:
         workspace = _workspace(request)
         old = _existing(workspace, connection_id)
         if body.id.strip().lower() != connection_id:
@@ -93,14 +97,14 @@ def connection_routes() -> APIRouter:
         return saved.public()
 
     @router.delete("/{connection_id}", status_code=204)
-    def delete(request: Request, connection_id: str) -> None:
+    def delete(request: Request, admin: Admin, connection_id: str) -> None:
         workspace = _workspace(request)
         workspace.invalidate(connection_id)
         if not workspace.appdb.delete(connection_id):
             raise HTTPException(404, f"unknown connection {connection_id!r}")
 
     @router.post("/test")
-    def test(request: Request, body: ConnectionIn) -> dict[str, Any]:
+    def test(request: Request, admin: Admin, body: ConnectionIn) -> dict[str, Any]:
         """Try the connection as typed in the form (an empty password reuses the stored one)."""
         workspace = _workspace(request)
         connection = body.connection()
@@ -116,13 +120,14 @@ def connection_routes() -> APIRouter:
         return workspace.test(connection)
 
     @router.get("/{connection_id}/layer")
-    def get_layer(request: Request, connection_id: str) -> dict[str, Any]:
+    def get_layer(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
         connection = _existing(_workspace(request), connection_id)
         return {"yaml": connection.layer_yaml}
 
     @router.put("/{connection_id}/layer")
     def put_layer(
         request: Request,
+        admin: Admin,
         connection_id: str,
         yaml_text: Annotated[str, Body(embed=True, alias="yaml", max_length=2_000_000)],
         force: Annotated[bool, Body(embed=True)] = False,

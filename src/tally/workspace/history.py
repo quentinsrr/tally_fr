@@ -1,0 +1,220 @@
+"""Conversations, audit log and saved questions of one connection, in the application database (kept across restarts).
+
+Who is asking comes from `acting_as()` (set by the API around each call): everyone sees only their own conversations;
+the audit log shows an administrator every question, a user only theirs. Saved questions are shared per database.
+Turns keep a short result preview (for follow-up questions), like the PostgreSQL store does.
+"""
+
+from __future__ import annotations
+
+import contextvars
+import datetime as dt
+import json
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from tally.agent.store import AuditRecord, SavedQuestion, TurnRecord
+from tally.workspace.appdb import AppDatabase
+
+HISTORY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS conversations (
+    id             TEXT PRIMARY KEY,
+    connection_id  TEXT NOT NULL,
+    username       TEXT NOT NULL DEFAULT '',
+    title          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS conversations_owner_idx ON conversations (connection_id, username, created_at);
+CREATE TABLE IF NOT EXISTS turns (
+    id               TEXT PRIMARY KEY,
+    conversation_id  TEXT NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+    record           TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS turns_conversation_idx ON turns (conversation_id, created_at);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id             INTEGER PRIMARY KEY,
+    connection_id  TEXT NOT NULL,
+    username       TEXT NOT NULL DEFAULT '',
+    ts             TEXT NOT NULL,
+    record         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_connection_idx ON audit_log (connection_id, id);
+CREATE TABLE IF NOT EXISTS saved_questions (
+    id             INTEGER PRIMARY KEY,
+    connection_id  TEXT NOT NULL,
+    question       TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    category       TEXT NOT NULL DEFAULT '',
+    UNIQUE (connection_id, question)
+);
+"""
+
+
+@dataclass(frozen=True)
+class Actor:
+    username: str
+    is_admin: bool = False
+
+
+SYSTEM = Actor("", is_admin=True)
+_ACTOR: contextvars.ContextVar[Actor] = contextvars.ContextVar("tally_actor", default=SYSTEM)
+
+
+@contextmanager
+def acting_as(actor: Actor) -> Iterator[None]:
+    token = _ACTOR.set(actor)
+    try:
+        yield
+    finally:
+        _ACTOR.reset(token)
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.UTC).isoformat()
+
+
+class SqliteStore:
+    def __init__(self, appdb: AppDatabase, connection_id: str) -> None:
+        self.appdb = appdb
+        self.connection_id = connection_id
+        with appdb.connect() as conn:
+            conn.executescript(HISTORY_SCHEMA)
+
+    # ---- conversations -------------------------------------------------------------------------------------------
+    def new_conversation(self, title: str = "") -> str:
+        conversation_id = uuid.uuid4().hex
+        with self.appdb.connect() as conn:
+            conn.execute(
+                "INSERT INTO conversations (id, connection_id, username, title, created_at) VALUES (?, ?, ?, ?, ?)",
+                (conversation_id, self.connection_id, _ACTOR.get().username, title, _now()),
+            )
+        return conversation_id
+
+    def owns(self, conversation_id: str) -> bool:
+        """The conversation exists in this database and belongs to the current user."""
+        with self.appdb.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM conversations WHERE id = ? AND connection_id = ? AND username = ?",
+                (conversation_id, self.connection_id, _ACTOR.get().username),
+            ).fetchone()
+        return row is not None
+
+    def turns(self, conversation_id: str) -> list[TurnRecord]:
+        if not self.owns(conversation_id):
+            return []
+        with self.appdb.connect() as conn:
+            rows = conn.execute(
+                "SELECT record FROM turns WHERE conversation_id = ? ORDER BY created_at, rowid", (conversation_id,)
+            ).fetchall()
+        return [_turn(json.loads(r["record"])) for r in rows]
+
+    def add_turn(self, turn: TurnRecord) -> None:
+        actor = _ACTOR.get()
+        with self.appdb.connect() as conn:
+            owner = conn.execute(
+                "SELECT username, connection_id FROM conversations WHERE id = ?", (turn.conversation_id,)
+            ).fetchone()
+            if owner is None:
+                conn.execute(
+                    "INSERT INTO conversations (id, connection_id, username, title, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (turn.conversation_id, self.connection_id, actor.username, turn.question[:200], _now()),
+                )
+            elif owner["username"] != actor.username or owner["connection_id"] != self.connection_id:
+                raise PermissionError("this conversation belongs to someone else")
+            conn.execute(
+                "UPDATE conversations SET title = ? WHERE id = ? AND title = ''",
+                (turn.question[:200], turn.conversation_id),
+            )
+            conn.execute(
+                "INSERT INTO turns (id, conversation_id, record, created_at) VALUES (?, ?, ?, ?)",
+                (turn.id, turn.conversation_id, json.dumps(turn.to_dict(), default=str), turn.created_at.isoformat()),
+            )
+
+    def conversations(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self.appdb.connect() as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.title, c.created_at, (SELECT COUNT(*) FROM turns t WHERE t.conversation_id = c.id)"
+                " AS turns FROM conversations c WHERE c.connection_id = ? AND c.username = ?"
+                " ORDER BY c.created_at DESC LIMIT ?",
+                (self.connection_id, _ACTOR.get().username, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # ---- audit ---------------------------------------------------------------------------------------------------
+    def audit(self, record: AuditRecord) -> None:
+        with self.appdb.connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO audit_log (connection_id, username, ts, record) VALUES (?, ?, ?, ?)",
+                (
+                    self.connection_id,
+                    _ACTOR.get().username,
+                    record.ts.isoformat(),
+                    json.dumps(record.to_dict(), default=str),
+                ),
+            )
+            record.id = int(cursor.lastrowid or 0)
+
+    def audit_log(self, limit: int = 200) -> list[AuditRecord]:
+        actor = _ACTOR.get()
+        query = "SELECT id, username, record FROM audit_log WHERE connection_id = ?"
+        params: list[Any] = [self.connection_id]
+        if not actor.is_admin:
+            query += " AND username = ?"
+            params.append(actor.username)
+        with self.appdb.connect() as conn:
+            rows = conn.execute(query + " ORDER BY id DESC LIMIT ?", [*params, limit]).fetchall()
+        records = []
+        for row in rows:
+            data = json.loads(row["record"])
+            data["id"] = row["id"]
+            data["ts"] = dt.datetime.fromisoformat(data["ts"])
+            records.append(AuditRecord(**data))
+        return records
+
+    def audit_users(self, limit: int = 200) -> dict[int, str]:
+        """Who asked each audited question (for the administrators' view)."""
+        with self.appdb.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, username FROM audit_log WHERE connection_id = ? ORDER BY id DESC LIMIT ?",
+                (self.connection_id, limit),
+            ).fetchall()
+        return {int(r["id"]): r["username"] for r in rows}
+
+    # ---- saved questions -----------------------------------------------------------------------------------------
+    def saved(self) -> list[SavedQuestion]:
+        with self.appdb.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, question, description, category FROM saved_questions WHERE connection_id = ? ORDER BY id",
+                (self.connection_id,),
+            ).fetchall()
+        return [SavedQuestion(**dict(r)) for r in rows]
+
+    def add_saved(self, question: SavedQuestion) -> SavedQuestion:
+        with self.appdb.connect() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO saved_questions (connection_id, question, description, category)"
+                " VALUES (?, ?, ?, ?)",
+                (self.connection_id, question.question, question.description, question.category),
+            )
+            row = conn.execute(
+                "SELECT id, question, description, category FROM saved_questions"
+                " WHERE connection_id = ? AND question = ?",
+                (self.connection_id, question.question),
+            ).fetchone()
+        return SavedQuestion(**dict(row))
+
+    def delete_saved(self, saved_id: int) -> bool:
+        with self.appdb.connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM saved_questions WHERE id = ? AND connection_id = ?", (saved_id, self.connection_id)
+            )
+        return cursor.rowcount > 0
+
+
+def _turn(data: dict[str, Any]) -> TurnRecord:
+    data["created_at"] = dt.datetime.fromisoformat(data["created_at"])
+    return TurnRecord(**data)

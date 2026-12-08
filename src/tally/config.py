@@ -69,6 +69,10 @@ class Settings(BaseSettings):
     secret_key: str = ""
     """Key that encrypts the database passwords kept in the application database. Empty = instance/secret.key,
     created on first use. Losing it means re-entering every connection password."""
+    session_hours: int = Field(default=12, ge=1, le=24 * 30)
+    """How long a login lasts."""
+    cookie_secure: bool = False
+    """Send the session cookie over HTTPS only: set to true as soon as the server is reached through HTTPS."""
     app_schema: str = "tally"
     """Schema for Tally's own tables; the reader role has no access to it."""
     seed_demo: bool = False

@@ -655,8 +655,8 @@ def connections_list(
     if not rows:
         console.print("no connection yet: add one in the web UI, or `tally connections import`")
     for c in rows:
-        console.print(f"{c.id:<16} {c.dialect:<8} {c.username}@{c.host}:{c.port}/{c.database}  schema {c.data_schema}"
-                      f"  layer {'yes' if c.layer_yaml.strip() else 'no'}  ({c.name})")  # fmt: skip
+        print(f"{c.id:<16} {c.dialect:<8} {c.username}@{c.host}:{c.port}/{c.database}  schema {c.data_schema}"
+              f"  layer {'yes' if c.layer_yaml.strip() else 'no'}  ({c.name})")  # fmt: skip
 
 
 @connections_app.command("import")
@@ -686,3 +686,68 @@ def connections_import(
     workspace.appdb.save(connection)
     console.print(f"[green]imported[/green] {connection_id}: {len(report['tables'])} tables, layer "
                   f"{layer_file if layer_yaml else 'none'}")  # fmt: skip
+
+
+users_app = typer.Typer(help="Accounts of the shared server (administrators and users).", no_args_is_help=True)
+app.add_typer(users_app, name="users")
+
+
+def _accounts() -> Any:
+    from tally.workspace.registry import Workspace
+
+    return Workspace(_settings()).accounts
+
+
+def _new_password(username: str) -> str:
+    from tally.workspace.accounts import check_password_strength
+
+    while True:
+        password = typer.prompt("Password (10 characters at least)", hide_input=True)
+        if typer.prompt("Again", hide_input=True) != password:
+            err.print("[red]the two passwords differ[/red]")
+            continue
+        try:
+            check_password_strength(password, username)
+        except ValueError as exc:
+            err.print(f"[red]{exc}[/red]")
+            continue
+        return str(password)
+
+
+@users_app.command("create-admin")
+def users_create_admin(
+    username: Annotated[str, typer.Option(prompt="Administrator user name")],
+    display_name: Annotated[str, typer.Option(help="Name shown in the web UI.")] = "",
+) -> None:
+    """Create an administrator (the first one is needed before anyone can log in). The password is asked twice."""
+    accounts = _accounts()
+    try:
+        user = accounts.create(username, _new_password(username.strip().lower()), "admin", display_name)
+    except ValueError as exc:
+        err.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
+    console.print(f"[green]administrator {user.username} created[/green]")
+
+
+@users_app.command("list")
+def users_list() -> None:
+    """Accounts, roles and the databases each user may query."""
+    users = _accounts().users()
+    if not users:
+        console.print("no account yet: tally users create-admin")
+    for u in users:
+        state = "" if u.active else "  (disabled)"
+        access = "all databases" if u.is_admin else (", ".join(u.connections) or "no database")
+        print(f"{u.username:<20} {u.role:<6} {access}{state}")
+
+
+@users_app.command("set-password")
+def users_set_password(username: Annotated[str, typer.Argument(help="User name.")]) -> None:
+    """Reset a password (forgotten password, locked-out administrator). Logs the user out everywhere."""
+    accounts = _accounts()
+    user = next((u for u in accounts.users() if u.username == username.strip().lower()), None)
+    if user is None:
+        err.print(f"[red]unknown user {username!r}[/red]")
+        raise typer.Exit(1)
+    accounts.set_password(user.id, _new_password(user.username))
+    console.print(f"[green]password of {user.username} changed[/green]")

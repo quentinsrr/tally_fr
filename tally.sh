@@ -7,6 +7,9 @@
 #   ./tally.sh question "…"        poser une question dans le terminal (sans l'interface)
 #   ./tally.sh verifier            modèle Ollama + couche sémantique contrôlés contre la base
 #   ./tally.sh journaux            suivre les journaux du serveur et de l'interface
+#   ./tally.sh admin               créer un administrateur (le premier est demandé au premier démarrage)
+#   ./tally.sh utilisateurs        comptes, rôles et bases ouvertes à chacun
+#   ./tally.sh mot-de-passe NOM    réinitialiser un mot de passe
 #
 # Profil de réglages : TALLY_PROFIL=fichier ./tally.sh demarrer (par défaut .env s'il existe, sinon .env.banc).
 # Les profils (.env, .env.*) contiennent des mots de passe : jamais commités, modèle dans .env.example.
@@ -34,6 +37,8 @@ echec() { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 reglage() { grep -E "^$1=" "$PROFIL" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
 en_marche() { [[ -f "$RUN/$1.pid" ]] && kill -0 "$(cat "$RUN/$1.pid")" 2>/dev/null; }
+# Le serveur répond (n'importe quel code HTTP : /health demande d'être connecté).
+repond() { [[ "$(curl -s -o /dev/null -w '%{http_code}' "$1")" != 000 ]]; }
 port_pris() { ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN; }
 
 prerequis() {
@@ -82,15 +87,20 @@ demarrer() {
     (cd "$RACINE" && "$TALLY" connections import --id principale --name "Base principale") \
       || echec "import impossible : vérifier le profil ${PROFIL#"$RACINE"/}"
   fi
+  if [[ -z "$(cd "$RACINE" && "$TALLY" users list 2>/dev/null | grep -E '^[a-z0-9._-]+ +admin ')" ]]; then
+    [[ -t 0 ]] || echec "aucun administrateur : lancer ./tally.sh admin pour créer le premier compte"
+    info "aucun compte : création du premier administrateur"
+    (cd "$RACINE" && "$TALLY" users create-admin) || echec "administrateur non créé"
+  fi
   echo "Démarrage"
   if en_marche api; then ok "serveur déjà lancé"
   else
     port_pris "$PORT_API" && echec "le port $PORT_API est déjà pris (./tally.sh arreter, ou TALLY_PORT_API=…)"
     setsid "$TALLY" serve --host 127.0.0.1 --port "$PORT_API" >"$RUN/api.log" 2>&1 < /dev/null &
     echo $! >"$RUN/api.pid"
-    for _ in $(seq 60); do curl -sf "http://127.0.0.1:$PORT_API/health" >/dev/null && break; sleep 1
+    for _ in $(seq 60); do repond "http://127.0.0.1:$PORT_API/health" && break; sleep 1
       en_marche api || { tail -20 "$RUN/api.log" >&2; echec "le serveur s'est arrêté (journal ci-dessus)"; }; done
-    curl -sf "http://127.0.0.1:$PORT_API/health" >/dev/null || echec "le serveur ne répond pas (voir $RUN/api.log)"
+    repond "http://127.0.0.1:$PORT_API/health" || echec "le serveur ne répond pas (voir $RUN/api.log)"
     ok "serveur : http://127.0.0.1:$PORT_API"
   fi
   if en_marche web; then ok "interface déjà lancée"
@@ -126,10 +136,10 @@ arreter() {
 
 etat() {
   echo "Profil : ${PROFIL#"$RACINE"/}"
-  en_marche api && ok "serveur : http://127.0.0.1:$PORT_API ($(curl -sf "http://127.0.0.1:$PORT_API/health" \
-    | "$PY" -c 'import json,sys; h=json.load(sys.stdin); print(h["company"], "·", h["model"])' 2>/dev/null || echo "ne répond pas"))" \
-    || info "serveur arrêté"
-  en_marche web && ok "interface : http://127.0.0.1:$PORT_WEB" || info "interface arrêtée"
+  if en_marche api && repond "http://127.0.0.1:$PORT_API/health"; then ok "serveur : http://127.0.0.1:$PORT_API"
+  else info "serveur arrêté"; fi
+  if en_marche web; then ok "interface : http://127.0.0.1:$PORT_WEB"; else info "interface arrêtée"; fi
+  (cd "$RACINE" && "$TALLY" connections list 2>/dev/null | sed 's/^/  · base : /')
 }
 
 case "${1:-aide}" in
@@ -139,7 +149,10 @@ case "${1:-aide}" in
   etat|status)    etat ;;
   question|ask)   shift; [[ $# -gt 0 ]] || echec 'usage : ./tally.sh question "Chiffre d'\''affaires par mois en 2026"'
                   prerequis >/dev/null; cd "$RACINE"; exec "$TALLY" ask "$*" ;;
+  admin)          cd "$RACINE"; exec "$TALLY" users create-admin ;;
+  utilisateurs)   cd "$RACINE"; exec "$TALLY" users list ;;
+  mot-de-passe)   shift; cd "$RACINE"; exec "$TALLY" users set-password "${1:?usage : ./tally.sh mot-de-passe NOM}" ;;
   verifier)       prerequis; cd "$RACINE"; "$TALLY" llm-check && "$TALLY" validate-layer ;;
   journaux|logs)  exec tail -n 30 -F "$RUN/api.log" "$RUN/web.log" ;;
-  *)              sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)              sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -42,7 +42,7 @@ export default function AuditPage() {
         <table className="w-full text-left text-[13px]">
           <thead className="bg-zinc-50 text-[11.5px] text-zinc-500">
             <tr>
-              {["Heure (UTC)", "Question", "Issue", "Lignes", "Durée", "Appels au modèle", "Modèle", "Violations"].map((h) => (
+              {["Heure (UTC)", "Utilisateur", "Question", "Issue", "Lignes", "Durée", "Appels au modèle", "Modèle", "Violations"].map((h) => (
                 <th key={h} className="px-3 py-2 font-semibold whitespace-nowrap">{h}</th>
               ))}
             </tr>
@@ -52,6 +52,7 @@ export default function AuditPage() {
               <Fragment key={r.id}>
                 <tr onClick={() => setOpen(open === r.id ? null : r.id)} className="cursor-pointer border-t border-line align-top hover:bg-zinc-50/60">
                   <td className="px-3 py-2 font-mono text-[12px] whitespace-nowrap text-zinc-500">{r.ts.slice(0, 19).replace("T", " ")}</td>
+                  <td className="px-3 py-2 text-[12px] whitespace-nowrap text-zinc-600">{r.username || "—"}</td>
                   <td className="max-w-md px-3 py-2">{r.question}</td>
                   <td className="px-3 py-2"><span className={cn("rounded px-1.5 py-0.5 text-[12px] font-medium", STATUS[r.status])}>{STATUS_LABEL[r.status] ?? r.status}</span></td>
                   <td className="px-3 py-2 text-right tabular-nums">{r.row_count}</td>
@@ -64,7 +65,7 @@ export default function AuditPage() {
                 </tr>
                 {open === r.id && (
                   <tr className="border-t border-line bg-zinc-50/60">
-                    <td colSpan={8} className="px-4 py-3">
+                    <td colSpan={9} className="px-4 py-3">
                       {r.sql ? (
                         <pre className="max-h-72 overflow-auto font-mono text-[12px] leading-relaxed whitespace-pre-wrap">{highlightSql(r.sql)}</pre>
                       ) : (

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import "./globals.css";
+import { Session } from "@/components/Session";
 import { Sidebar } from "@/components/Sidebar";
 
 export const metadata: Metadata = {
@@ -12,8 +13,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="fr" className="h-full antialiased">
       <body className="flex min-h-full text-zinc-900">
-        <Sidebar />
-        <main className="min-w-0 flex-1">{children}</main>
+        <Session>
+          <Sidebar />
+          <main className="min-w-0 flex-1">{children}</main>
+        </Session>
       </body>
     </html>
   );

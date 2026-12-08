@@ -100,9 +100,16 @@ class AppDatabase:
             conn.executescript(_SCHEMA)
 
     @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """One SQLite connection in a transaction (committed on success). Shared by accounts and history."""
+        with self._connect() as conn:
+            yield conn
+
+    @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.path, timeout=10)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
         try:
             with conn:
                 yield conn

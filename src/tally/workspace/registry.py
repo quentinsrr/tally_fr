@@ -10,7 +10,9 @@ from tally.config import Settings
 from tally.logging_config import get_logger
 from tally.schema.semantic import EMPTY_LAYER, SemanticLayer, parse_semantic_layer
 from tally.services import Services, build_services, introspect_schema
+from tally.workspace.accounts import Accounts
 from tally.workspace.appdb import DEFAULT_PORTS, AppDatabase, Connection
+from tally.workspace.history import SqliteStore
 from tally.workspace.secrets import SecretBox
 
 log = get_logger(__name__)
@@ -66,6 +68,7 @@ class Workspace:
             settings.instance_dir / "tally.db",
             SecretBox.from_settings(settings.secret_key, settings.instance_dir / "secret.key"),
         )
+        self.accounts = Accounts(self.appdb, session_hours=settings.session_hours)
         self._services: dict[str, Services] = {}
         self._locks: dict[str, threading.Lock] = {}
         self._guard = threading.Lock()
@@ -90,7 +93,7 @@ class Workspace:
             services = build_services(
                 connection_settings(self.settings, connection),
                 layer=connection_layer(connection),
-                memory_store=True,
+                store=SqliteStore(self.appdb, connection_id),
                 tag=f"api:{connection_id}",
             )
             with self._guard:

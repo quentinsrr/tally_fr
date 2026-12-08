@@ -84,6 +84,7 @@ export type Health = {
 export type Saved = { id: number; question: string; description: string; category: string };
 
 export type AuditRecord = {
+  username?: string;
   id: number;
   ts: string;
   conversation_id: string | null;
@@ -220,20 +221,96 @@ export type EvalData = {
   calls_summary?: { total_requests: number; all_model_ids_free: boolean; requested_models: string[]; served_models: Record<string, number> };
 };
 
-async function json<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers: { "Content-Type": "application/json", ...init?.headers } });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return (await res.json()) as T;
+/** The database chosen in the sidebar (sent with every request; the server checks the user may query it). */
+const CONNECTION_KEY = "tally.connection";
+export function currentConnection(): string {
+  return typeof window === "undefined" ? "" : (window.localStorage.getItem(CONNECTION_KEY) ?? "");
 }
+export function setCurrentConnection(id: string): void {
+  window.localStorage.setItem(CONNECTION_KEY, id);
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+function headers(extra?: HeadersInit): Record<string, string> {
+  const base: Record<string, string> = { "Content-Type": "application/json" };
+  const connection = currentConnection();
+  if (connection) base["X-Tally-Connection"] = connection;
+  return { ...base, ...(extra as Record<string, string> | undefined) };
+}
+
+async function failure(res: Response): Promise<ApiError> {
+  let detail = `${res.status} ${res.statusText}`;
+  try {
+    const body = (await res.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") detail = body.detail;
+  } catch {
+    // not JSON: keep the status line
+  }
+  if (res.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("tally:unauthorized"));
+  return new ApiError(res.status, detail);
+}
+
+async function call(path: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(`${API_URL}${path}`, { ...init, credentials: "include", headers: headers(init?.headers) });
+  if (!res.ok) throw await failure(res);
+  return res;
+}
+
+async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await call(path, init);
+  return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
+export type Me = {
+  id?: number;
+  username: string;
+  display_name?: string;
+  role: "admin" | "user";
+  connections?: string[];
+  accounts: boolean;
+};
+
+export type UserRow = {
+  id: number;
+  username: string;
+  display_name: string;
+  role: "admin" | "user";
+  active: boolean;
+  created_at: string;
+  connections: string[];
+};
+
+export type ConnectionSummary = { id: string; name: string; dialect: string; host?: string; port?: number;
+  database?: string; username?: string; data_schema?: string; has_password?: boolean; has_layer?: boolean;
+  updated_at?: string };
+export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
+
+const send = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
   health: () => json<Health>("/health"),
   saved: () => json<Saved[]>("/api/saved"),
-  addSaved: (question: string) => json<Saved>("/api/saved", { method: "POST", body: JSON.stringify({ question }) }),
-  deleteSaved: (id: number) => fetch(`${API_URL}/api/saved/${id}`, { method: "DELETE" }),
+  addSaved: (question: string) => json<Saved>("/api/saved", send("POST", { question })),
+  deleteSaved: (id: number) => json<void>(`/api/saved/${id}`, send("DELETE")),
   schema: () => json<SchemaInfo>("/api/schema"),
   audit: () => json<AuditRecord[]>("/api/audit?limit=300"),
   evaluation: () => json<EvalData>("/api/eval"),
+  me: () => json<Me>("/api/auth/me"),
+  login: (username: string, password: string) => json<Me>("/api/auth/login", send("POST", { username, password })),
+  logout: () => json<void>("/api/auth/logout", send("POST")),
+  changePassword: (current: string, next: string) => json<void>("/api/auth/password", send("POST", { current, new: next })),
+  connections: () => json<ConnectionList>("/api/connections"),
+  users: () => json<UserRow[]>("/api/users"),
+  createUser: (body: { username: string; password: string; role: string; display_name: string; connections: string[] }) =>
+    json<UserRow>("/api/users", send("POST", body)),
+  updateUser: (id: number, body: Partial<{ role: string; active: boolean; display_name: string; connections: string[]; password: string }>) =>
+    json<UserRow>(`/api/users/${id}`, send("PUT", body)),
+  deleteUser: (id: number) => json<void>(`/api/users/${id}`, send("DELETE")),
 };
 
 export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null };
@@ -246,11 +323,13 @@ export async function askStream(
 ): Promise<AgentResult> {
   const res = await fetch(`${API_URL}/api/ask/stream`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    headers: headers(),
     body: JSON.stringify(body),
     signal,
   });
-  if (!res.ok || !res.body) throw new Error(`${res.status} ${res.statusText}`);
+  if (!res.ok) throw await failure(res);
+  if (!res.body) throw new Error("réponse vide");
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

@@ -4,6 +4,7 @@ validator, audit log and evaluation results."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import threading
 from collections.abc import AsyncIterator
@@ -16,12 +17,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from tally.agent.store import SavedQuestion
+from tally.api.auth import ActorMiddleware, CurrentUser, auth_routes
 from tally.api.connections import connection_routes
 from tally.api.evaluation import load_results
 from tally.config import Settings, get_settings
 from tally.logging_config import configure_logging, get_logger
 from tally.services import Services, build_services
 from tally.sql.expand import expand_views
+from tally.workspace.history import SqliteStore
 from tally.workspace.registry import Workspace
 
 log = get_logger(__name__)
@@ -50,15 +53,22 @@ class ValidateRequest(BaseModel):
 
 def get_services(
     request: Request,
+    user: CurrentUser,
     connection: Annotated[str | None, Query(max_length=40)] = None,
     x_tally_connection: Annotated[str | None, Header(max_length=40)] = None,
 ) -> Services:
-    """The agent of the requested connection (?connection= or X-Tally-Connection), else the first one; with no
-    connection in the application database, the single database configured in .env."""
+    """The agent of the requested connection (?connection= or X-Tally-Connection), else the first one the user may
+    query; with no connection in the application database, the single database configured in .env."""
     workspace: Workspace | None = request.app.state.workspace
     wanted = connection or x_tally_connection
     if workspace is not None and (wanted or request.app.state.services is None):
-        target = wanted or workspace.default_id()
+        allowed = [c.id for c in workspace.appdb.connections() if user is None or user.can_use(c.id)]
+        if wanted and wanted not in allowed:
+            known = workspace.appdb.get(wanted) is not None
+            raise HTTPException(403 if known else 404, f"{'no access to' if known else 'unknown'} database {wanted!r}")
+        target = wanted or (allowed[0] if allowed else None)
+        if target is None and workspace.default_id() is not None:
+            raise HTTPException(403, "no database is open to you yet: ask an administrator")
         if target is not None:
             try:
                 return workspace.services(target)
@@ -74,6 +84,12 @@ def get_services(
 
 
 Svc = Annotated[Services, Depends(get_services)]
+
+
+def _check_conversation(svc: Services, conversation_id: str | None) -> None:
+    """A follow-up must continue one of the asker's own conversations (ids come from the browser)."""
+    if conversation_id and isinstance(svc.store, SqliteStore) and not svc.store.owns(conversation_id):
+        raise HTTPException(404, "conversation not found")
 
 
 def _sse(event: str, data: Any) -> str:
@@ -110,6 +126,7 @@ def create_app(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Content-Type", "X-Tally-Connection"],
     )
@@ -137,12 +154,14 @@ def create_app(
     # ---- asking ---------------------------------------------------------------------------------------------
     @app.post("/api/ask")
     def ask(body: AskRequest, svc: Svc) -> dict[str, Any]:
+        _check_conversation(svc, body.conversation_id)
         clarification = body.clarification.model_dump() if body.clarification else None
         result = svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification)
         return result.to_dict()
 
     @app.post("/api/ask/stream")
     async def ask_stream(body: AskRequest, svc: Svc) -> StreamingResponse:
+        _check_conversation(svc, body.conversation_id)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
         clarification = body.clarification.model_dump() if body.clarification else None
@@ -160,7 +179,9 @@ def create_app(
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 
-        threading.Thread(target=work, daemon=True).start()
+        # The thread runs in a copy of this request's context: the history store knows who is asking.
+        context = contextvars.copy_context()
+        threading.Thread(target=context.run, args=(work,), daemon=True).start()
 
         async def events() -> AsyncIterator[str]:
             while True:
@@ -230,13 +251,20 @@ def create_app(
 
     @app.get("/api/audit")
     def audit(svc: Svc, limit: Annotated[int, Query(ge=1, le=1000)] = 200) -> list[dict[str, Any]]:
-        return [r.to_dict() for r in svc.store.audit_log(limit)]
+        records = [r.to_dict() for r in svc.store.audit_log(limit)]
+        if isinstance(svc.store, SqliteStore):
+            users = svc.store.audit_users(limit * 2)
+            for record in records:
+                record["username"] = users.get(record["id"], "")
+        return records
 
     @app.get("/api/eval")
     def evaluation(svc: Svc) -> dict[str, Any]:
         return load_results(svc.settings.results_dir)
 
     app.include_router(connection_routes())
+    app.include_router(auth_routes())
+    app.add_middleware(ActorMiddleware)
 
     return app
 
