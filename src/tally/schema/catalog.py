@@ -160,7 +160,7 @@ def introspect(
         elif ref_table:
             foreign[(table, column)] = f"{ref_table}.{ref_column}"
     for left, right in layer.joins:
-        lt, lc = left.split(".")
+        lt, lc = left.rsplit(".", 1)
         foreign.setdefault((lt, lc), right)
 
     raw: dict[str, list[ColumnInfo]] = {}
@@ -230,7 +230,7 @@ def introspect(
             is_view=True,
             sql=view.sql.strip(),
         )
-    joins = [(f"{t}.{c}", ref) for (t, c), ref in foreign.items() if t in tables and ref.split(".")[0] in tables]
+    joins = [(f"{t}.{c}", ref) for (t, c), ref in foreign.items() if t in tables and table_of(ref) in tables]
     return Catalog(tables=tables, views=views, layer=layer, joins=sorted(set(joins)))
 
 
@@ -301,3 +301,47 @@ def view_samples(
             if 0 < len(values) <= MAX_SAMPLE_DISTINCT:
                 result.setdefault(name, {})[column] = [str(v[0]) for v in values]
     return result
+
+
+def table_of(reference: str) -> str:
+    """The table of a "table.column" or "schema.table.column" reference."""
+    return reference.rsplit(".", 1)[0]
+
+
+def schema_layer(layer: SemanticLayer, schema: str) -> SemanticLayer:
+    """The part of `layer` about one extra schema, with its "schema." prefix removed, to introspect that schema
+    with the single-schema functions. Semantic views, metrics and rules stay with the primary schema."""
+    prefix = f"{schema}."
+    tables = {name[len(prefix) :]: meta for name, meta in layer.tables.items() if name.startswith(prefix)}
+    joins = [
+        (left[len(prefix) :], right[len(prefix) :])
+        for left, right in layer.joins
+        if left.startswith(prefix) and right.startswith(prefix) and left.count(".") == right.count(".") == 2
+    ]
+    return SemanticLayer(dialect=layer.dialect, reporting=layer.reporting, tables=tables, joins=joins)
+
+
+def merge_schemas(primary: Catalog, extras: dict[str, Catalog], layer: SemanticLayer) -> Catalog:
+    """One catalog for several schemas: the primary schema's tables keep their bare name, the others become
+    "schema.table" (what the SQL must write). Joins of the layer between schemas are added once both sides exist."""
+    tables = dict(primary.tables)
+    joins = set(primary.joins)
+    for schema, catalog in extras.items():
+
+        def key(reference: str, schema: str = schema) -> str:
+            return f"{schema}.{reference}"
+
+        for name, info in catalog.tables.items():
+            info.name = key(name)
+            for column in info.columns:
+                if column.references and column.references.count(".") == 1:
+                    column.references = key(column.references)
+            tables[info.name] = info
+        joins.update((key(a), key(b)) for a, b in catalog.joins)
+    for left, right in layer.joins:
+        if table_of(left) in tables and table_of(right) in tables:
+            joins.add((left, right))
+            target = tables[table_of(left)].column(left.rsplit(".", 1)[1])
+            if target is not None and target.references is None:
+                target.references = right
+    return Catalog(tables=tables, views=primary.views, layer=layer, joins=sorted(joins))

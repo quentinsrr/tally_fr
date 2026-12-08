@@ -18,7 +18,15 @@ from tally.llm.base import ChatModel
 from tally.llm.budget import CallLedger, Throttle
 from tally.llm.factory import budgeted, build_chat_model
 from tally.logging_config import get_logger
-from tally.schema.catalog import Catalog, introspect, view_column_types, view_samples
+from tally.schema.catalog import (
+    Catalog,
+    introspect,
+    merge_schemas,
+    schema_layer,
+    table_of,
+    view_column_types,
+    view_samples,
+)
 from tally.schema.retrieval import EmbedFn, SchemaRetriever
 from tally.schema.semantic import EMPTY_LAYER, SemanticLayer, load_semantic_layer
 from tally.security import region_scope_enabled
@@ -57,7 +65,7 @@ def build_catalog(db: Database, settings: Settings, layer: SemanticLayer) -> Cat
         view_types = view_column_types(reader, layer)
         samples = view_samples(reader, layer, view_types)
     with db.owner() as owner:
-        return introspect(
+        catalog = introspect(
             owner,
             schema=settings.data_schema,
             reader_role=settings.reader_role,
@@ -65,6 +73,28 @@ def build_catalog(db: Database, settings: Settings, layer: SemanticLayer) -> Cat
             view_columns=view_types,
             view_sample_values=samples,
         )
+        extras = {
+            schema: introspect(
+                owner, schema=schema, reader_role=settings.reader_role, layer=schema_layer(layer, schema)
+            )
+            for schema in _extra_schemas(settings)
+        }
+    return merge_schemas(catalog, extras, layer) if extras else catalog
+
+
+def _extra_schemas(settings: Settings) -> list[str]:
+    """The extra schemas, in the case the catalog uses (Oracle names are upper-case in the dictionary, lower here)."""
+    primary = settings.data_schema.lower()
+    return list(dict.fromkeys(s.lower() for s in settings.extra_schemas if s.lower() != primary))
+
+
+def _introspect_oracle_all(conn: Any, settings: Settings, layer: SemanticLayer) -> Catalog:
+    catalog = introspect_oracle(conn, schema=settings.data_schema, layer=layer)
+    extras = {
+        schema: introspect_oracle(conn, schema=schema, layer=schema_layer(layer, schema))
+        for schema in _extra_schemas(settings)
+    }
+    return merge_schemas(catalog, extras, layer) if extras else catalog
 
 
 def playbook_loader(settings: Settings) -> Any:
@@ -167,7 +197,7 @@ def introspect_schema(settings: Settings, layer: SemanticLayer = EMPTY_LAYER) ->
         )
         try:
             with oracle.reader() as conn:
-                return introspect_oracle(conn, schema=settings.data_schema, layer=layer)
+                return _introspect_oracle_all(conn, settings, layer)
         finally:
             oracle.close()
     db = Database(settings.database_url, settings.resolved_reader_url)
@@ -195,16 +225,19 @@ def layer_problems(catalog: Catalog, layer: SemanticLayer) -> list[str]:
         )
     hidden = {name for name, meta in layer.tables.items() if not meta.allowed}
     for left, right in layer.joins:
-        if {left.split(".")[0], right.split(".")[0]} & hidden:
+        if {table_of(left), table_of(right)} & hidden:
             continue  # a join to a hidden table is simply unused
         for side in (left, right):
-            table, column = side.split(".")
+            table, column = side.rsplit(".", 1)
             info = catalog.tables.get(table)
             if info is None or info.column(column) is None:
                 problems.append(f"joins: {side} does not exist")
     for name, view in layer.semantic_views.items():
         try:
-            used = {t.name.lower() for t in sqlglot.parse_one(view.sql, dialect=layer.dialect).find_all(exp.Table)}
+            used = {
+                ".".join(p for p in (t.db, t.name) if p).lower()
+                for t in sqlglot.parse_one(view.sql, dialect=layer.dialect).find_all(exp.Table)
+            }
         except sqlglot.errors.ParseError as exc:
             problems.append(f"semantic_views.{name}: SQL does not parse ({str(exc).splitlines()[0][:120]})")
             continue
@@ -225,7 +258,7 @@ def _oracle_backend(
     layer = layer if layer is not None else load_layer(settings)
     db = OracleDatabase(settings.reader_database_url, schema=settings.data_schema, timezone=layer.reporting.timezone)
     with db.reader() as conn:
-        catalog = introspect_oracle(conn, schema=settings.data_schema, layer=layer)
+        catalog = _introspect_oracle_all(conn, settings, layer)
     if not catalog.tables:
         log.warning("oracle.no_tables", schema=settings.data_schema, hint="check TALLY_DATA_SCHEMA and the grants")
     executor = OracleExecutor(db, statement_timeout_ms=settings.statement_timeout_ms, max_rows=settings.max_rows)
@@ -300,6 +333,7 @@ def _assemble(
         pii=catalog.pii,
         max_rows=settings.max_rows,
         data_schema=settings.data_schema,
+        extra_schemas=_extra_schemas(settings),
         extra_functions=layer.functions.allow,
         today=settings.today,
         dialect=settings.db_dialect,

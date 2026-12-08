@@ -26,7 +26,7 @@ from urllib.parse import unquote, urlsplit
 
 import oracledb
 
-from tally.schema.catalog import MAX_SAMPLE_DISTINCT, SAMPLE_TYPES, Catalog, ColumnInfo, TableInfo
+from tally.schema.catalog import MAX_SAMPLE_DISTINCT, SAMPLE_TYPES, Catalog, ColumnInfo, TableInfo, table_of
 from tally.schema.semantic import EMPTY_LAYER, SemanticLayer
 from tally.sql.executor import PlanCost, QueryError, QueryResult, ResultColumn
 
@@ -180,7 +180,7 @@ def introspect_oracle(
         elif ref_table:
             foreign[(table.lower(), column.lower())] = f"{ref_table.lower()}.{ref_column.lower()}"
     for left, right in layer.joins:
-        lt, lc = left.split(".")
+        lt, lc = left.rsplit(".", 1)
         foreign.setdefault((lt, lc), right)
 
     raw: dict[str, list[ColumnInfo]] = {}
@@ -245,7 +245,7 @@ def introspect_oracle(
             is_view=True,
             sql=view.sql.strip(),
         )
-    joins = [(f"{t}.{c}", ref) for (t, c), ref in foreign.items() if t in tables and ref.split(".")[0] in tables]
+    joins = [(f"{t}.{c}", ref) for (t, c), ref in foreign.items() if t in tables and table_of(ref) in tables]
     return Catalog(tables=tables, views=views, layer=layer, joins=sorted(set(joins)))
 
 

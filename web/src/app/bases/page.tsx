@@ -8,7 +8,7 @@ import { api, type ConnectionForm, type ConnectionSummary, type ConnectionTest }
 import { cn } from "@/lib/format";
 
 const PORTS = { oracle: 1521, postgres: 5432 } as const;
-const NEW: ConnectionForm = { id: "", name: "", dialect: "oracle", host: "", port: null, database: "", username: "", password: "", data_schema: "" };
+const NEW: ConnectionForm = { id: "", name: "", dialect: "oracle", host: "", port: null, database: "", username: "", password: "", data_schema: "", extra_schemas: "" };
 
 /** "Séjours CHU 2024" -> "sejours-chu-2024" (the identifier of a new connection). */
 function slug(name: string): string {
@@ -36,6 +36,7 @@ export default function DatabasesPage() {
     setForm(item ? {
       id: item.id, name: item.name, dialect: item.dialect as ConnectionForm["dialect"], host: item.host ?? "", port: item.port ?? null,
       database: item.database ?? "", username: item.username ?? "", password: "", data_schema: item.data_schema ?? "",
+      extra_schemas: (item.extra_schemas ?? []).join(", "),
     } : { ...NEW });
   };
 
@@ -129,7 +130,7 @@ export default function DatabasesPage() {
                 <td className="px-3 py-2"><div className="font-medium">{c.name}</div><div className="font-mono text-[11.5px] text-zinc-500">{c.id}</div></td>
                 <td className="px-3 py-2">{c.dialect === "oracle" ? "Oracle" : "PostgreSQL"}</td>
                 <td className="px-3 py-2 font-mono text-[12px]">{c.host}:{c.port}/{c.database}</td>
-                <td className="px-3 py-2 font-mono text-[12px]">{c.username} · {c.data_schema}</td>
+                <td className="px-3 py-2 font-mono text-[12px]">{c.username} · {[c.data_schema, ...(c.extra_schemas ?? [])].join(", ")}</td>
                 <td className="px-3 py-2 text-[12.5px]">{c.has_layer ? "oui" : <span className="text-amber-700">pas encore</span>}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   <Link href={`/bases/${c.id}`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Tables</Link>
@@ -166,6 +167,9 @@ export default function DatabasesPage() {
             </Field>
             <Field label="Schéma des tables">
               <input required value={form.data_schema} onChange={(e) => set({ data_schema: e.target.value })} placeholder={form.dialect === "oracle" ? "APP_OWNER" : "public"} className={INPUT} />
+            </Field>
+            <Field label="Autres schémas (facultatif, séparés par des virgules)">
+              <input value={form.extra_schemas} onChange={(e) => set({ extra_schemas: e.target.value })} placeholder={form.dialect === "oracle" ? "REFERENTIEL, PATIENTS" : "ref, finance"} className={INPUT} />
             </Field>
             <Field label="Compte (lecture seule)"><input required value={form.username} autoComplete="off" onChange={(e) => set({ username: e.target.value })} className={INPUT} /></Field>
             <Field label={editing ? "Mot de passe (vide = inchangé)" : "Mot de passe"}>

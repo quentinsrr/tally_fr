@@ -138,8 +138,8 @@ class SemanticLayer(_Strict):
                 raise ValueError(f"metric {name}: unknown semantic view {metric.view!r}")
         for left, right in self.joins:
             for side in (left, right):
-                if side.count(".") != 1:
-                    raise ValueError(f"join {left} = {right}: expected table.column")
+                if side.count(".") not in (1, 2):
+                    raise ValueError(f"join {left} = {right}: expected table.column or schema.table.column")
         overlap = set(self.semantic_views) & set(self.tables)
         if overlap:
             raise ValueError(f"semantic views shadow tables: {sorted(overlap)}")

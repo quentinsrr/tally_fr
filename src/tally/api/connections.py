@@ -5,11 +5,12 @@ Everything here except the list is for administrators (api/auth.py).
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
 import yaml
 from fastapi import APIRouter, Body, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from tally.api.auth import Admin, CurrentUser
 from tally.schema.semantic import parse_semantic_layer
@@ -30,6 +31,13 @@ class ConnectionIn(BaseModel):
     password: str = Field(default="", max_length=512)
     """Empty on an update = keep the stored password."""
     data_schema: str = Field(min_length=1, max_length=128)
+    extra_schemas: list[str] = Field(default_factory=list, max_length=50)
+    """Also accepted as one string "a, b" (the form's text field)."""
+
+    @field_validator("extra_schemas", mode="before")
+    @classmethod
+    def _split(cls, value: object) -> object:
+        return [s for s in re.split(r"[\s,;]+", value) if s] if isinstance(value, str) else value
 
     def connection(self, layer_yaml: str = "") -> Connection:
         return Connection(
@@ -43,6 +51,7 @@ class ConnectionIn(BaseModel):
             password=self.password,
             data_schema=self.data_schema.strip(),
             layer_yaml=layer_yaml,
+            extra_schemas=list(dict.fromkeys(s.strip() for s in self.extra_schemas if s.strip())),
         )
 
 

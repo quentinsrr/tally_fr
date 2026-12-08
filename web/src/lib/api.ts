@@ -286,10 +286,10 @@ export type UserRow = {
 };
 
 export type ConnectionSummary = { id: string; name: string; dialect: string; host?: string; port?: number;
-  database?: string; username?: string; data_schema?: string; has_password?: boolean; has_layer?: boolean;
+  database?: string; username?: string; data_schema?: string; extra_schemas?: string[]; has_password?: boolean; has_layer?: boolean;
   updated_at?: string };
 export type ConnectionForm = { id: string; name: string; dialect: "oracle" | "postgres"; host: string; port: number | null;
-  database: string; username: string; password: string; data_schema: string };
+  database: string; username: string; password: string; data_schema: string; extra_schemas: string };
 export type ConnectionTest = { ok: boolean; error?: string; tables?: string[]; views?: string[]; write_rights?: string[];
   warnings?: string[] };
 export type ExposedColumn = { name: string; type: string; primary_key: boolean; pii: boolean; granted: boolean; suggested: boolean };

@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     """NOLOGIN role (granted to the reader) whose row-level security policy admits only TALLY_REGION_SCOPE's rows."""
     data_schema: str = "public"
     """Schema with the business tables the agent may query."""
+    extra_schemas: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    """Other schemas of the same database the agent may query, written schema.table (comma-separated)."""
     instance_dir: Path = Path("instance")
     """Tally's own data on the server: the application database (connections, semantic layers) and the secret key."""
     secret_key: str = ""
@@ -185,7 +187,7 @@ class Settings(BaseSettings):
         default="console", validation_alias=AliasChoices("LOG_FORMAT", "TALLY_LOG_FORMAT")
     )
 
-    @field_validator("llm_fallback_models", "cors_origins", mode="before")
+    @field_validator("llm_fallback_models", "cors_origins", "extra_schemas", mode="before")
     @classmethod
     def _split_lists(cls, value: object) -> object:
         return _split(value)

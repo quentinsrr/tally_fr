@@ -14,7 +14,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
-from tally.schema.catalog import Catalog, TableInfo
+from tally.schema.catalog import Catalog, TableInfo, table_of
 from tally.schema.semantic import strip_accents
 
 _STOP = frozenset(
@@ -161,7 +161,7 @@ class SchemaRetriever:
     def _join_graph(self) -> dict[str, set[str]]:
         graph: dict[str, set[str]] = {name: set() for name in self.catalog.tables}
         for left, right in self.catalog.joins:
-            a, b = left.split(".")[0], right.split(".")[0]
+            a, b = table_of(left), table_of(right)
             if a in graph and b in graph and a != b:
                 graph[a].add(b)
                 graph[b].add(a)

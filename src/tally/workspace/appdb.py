@@ -22,6 +22,8 @@ from tally.workspace.secrets import SecretBox
 DIALECTS = ("oracle", "postgres")
 DEFAULT_PORTS = {"oracle": 1521, "postgres": 5432}
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]{0,127}$")
+_MIGRATIONS = ("ALTER TABLE connections ADD COLUMN extra_schemas TEXT NOT NULL DEFAULT ''",)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS connections (
@@ -58,6 +60,8 @@ class Connection:
     """The schema that owns the tables (unqualified names resolve to it)."""
     password: str = field(default="", repr=False)
     layer_yaml: str = ""
+    extra_schemas: list[str] = field(default_factory=list)
+    """Other schemas of the same database open to questions; their tables are written schema.table."""
     created_at: str = ""
     updated_at: str = ""
 
@@ -70,6 +74,9 @@ class Connection:
                              ("user", self.username), ("schema", self.data_schema)):  # fmt: skip
             if not value.strip():
                 raise ValueError(f"{label}: required")
+        for schema in (self.data_schema, *self.extra_schemas):
+            if not _IDENTIFIER.match(schema.strip()):
+                raise ValueError(f"schema {schema!r}: letters, digits and _ only (no quotes)")
         if not 0 < self.port < 65536:
             raise ValueError("port: between 1 and 65535")
 
@@ -98,6 +105,10 @@ class AppDatabase:
         path.chmod(0o600)  # encrypted passwords, layers and later accounts: owner only
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(connections)")}
+            if "extra_schemas" not in columns:
+                for statement in _MIGRATIONS:
+                    conn.execute(statement)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -119,6 +130,7 @@ class AppDatabase:
     def _row(self, row: sqlite3.Row) -> Connection:
         data = dict(row)
         data["password"] = self.box.decrypt(data.pop("password_enc"))
+        data["extra_schemas"] = [s for s in (data.get("extra_schemas") or "").split(",") if s]
         return Connection(**data)
 
     def connections(self) -> list[Connection]:
@@ -145,7 +157,8 @@ class AppDatabase:
             connection.updated_at = now
             conn.execute(
                 "INSERT OR REPLACE INTO connections (id, name, dialect, host, port, database, username, password_enc,"
-                " data_schema, layer_yaml, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " data_schema, layer_yaml, created_at, updated_at, extra_schemas)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     connection.id,
                     connection.name,
@@ -159,6 +172,7 @@ class AppDatabase:
                     connection.layer_yaml,
                     connection.created_at,
                     connection.updated_at,
+                    ",".join(connection.extra_schemas),
                 ),
             )
         return connection

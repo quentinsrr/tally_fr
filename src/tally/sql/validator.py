@@ -404,7 +404,9 @@ class SQLValidator:
         extra_functions: Iterable[str] = (),
         today: dt.date | None = None,
         dialect: str = DIALECT,
+        extra_schemas: Iterable[str] = (),
     ) -> None:
+        """schema / pii keys: "table" for the data schema, "other_schema.table" for each of `extra_schemas`."""
         if dialect not in SUPPORTED_DIALECTS:
             raise ValueError(f"unsupported SQL dialect {dialect!r} (supported: {sorted(SUPPORTED_DIALECTS)})")
         self.dialect = dialect
@@ -412,6 +414,7 @@ class SQLValidator:
         self.pii = {t.lower(): {c.lower() for c in cols} for t, cols in pii.items()}
         self.max_rows = max_rows
         self.data_schema = data_schema.lower()
+        self.extra_schemas = frozenset(s.lower() for s in extra_schemas) - {self.data_schema}
         self.allowed_functions = allowed_function_classes(tuple(sorted(extra_functions)), dialect)
         self.today = today
         """When set (the demo), CURRENT_DATE / NOW() are pinned to this date so answers are reproducible."""
@@ -470,6 +473,20 @@ class SQLValidator:
                 result.violations.append(Violation("write_or_ddl", f"{kind} is not allowed inside a read-only query"))
                 return
 
+    def _key(self, schema: str, name: str) -> str:
+        """The catalog key of a table: bare in the data schema, "schema.table" in an extra schema."""
+        return name if not schema or schema == self.data_schema else f"{schema}.{name}"
+
+    def _qualify_schema(self) -> dict[str, object]:
+        """The mapping sqlglot resolves columns against: flat with one schema, nested by schema with several."""
+        if not self.extra_schemas:
+            return cast("dict[str, object]", self.schema)
+        nested: dict[str, dict[str, dict[str, str]]] = {self.data_schema: {}}
+        for key, columns in self.schema.items():
+            schema, _, name = key.rpartition(".")
+            nested.setdefault(schema or self.data_schema, {})[name] = columns
+        return cast("dict[str, object]", nested)
+
     def _cte_names(self, tree: exp.Expression) -> set[str]:
         return {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
 
@@ -487,20 +504,22 @@ class SQLValidator:
                     Violation("system_table", f"system catalogs are not allowed: {table.sql(dialect=self.dialect)}")
                 )
                 continue
-            if schema and schema != self.data_schema:
+            if schema and schema != self.data_schema and schema not in self.extra_schemas:
+                allowed = ", ".join(repr(s) for s in sorted({self.data_schema, *self.extra_schemas}))
                 result.violations.append(
-                    Violation("schema_not_allowed", f"only the {self.data_schema!r} schema may be queried")
+                    Violation("schema_not_allowed", f"only these schemas may be queried: {allowed}")
                 )
                 continue
             if not schema and name in ctes:
                 continue
-            if name not in self.schema:
+            key = self._key(schema, name)
+            if key not in self.schema:
                 result.violations.append(
-                    Violation("unknown_table", f"table {name!r} does not exist or is not allowed", hard=False)
+                    Violation("unknown_table", f"table {key!r} does not exist or is not allowed", hard=False)
                 )
                 continue
-            if name not in seen:
-                seen.append(name)
+            if key not in seen:
+                seen.append(key)
         result.tables = seen
 
     def _check_functions(self, tree: exp.Expression, result: ValidationResult) -> None:
@@ -538,7 +557,7 @@ class SQLValidator:
     def _columns_hint(self, tree: exp.Expression, limit: int = 40) -> str:
         """The real columns of the tables the query reads, so the correction is not another guess."""
         lines = []
-        for name in dict.fromkeys(t.name.lower() for t in tree.find_all(exp.Table)):
+        for name in dict.fromkeys(self._key((t.db or "").lower(), t.name.lower()) for t in tree.find_all(exp.Table)):
             columns = list(self.schema.get(name, {}))
             if columns:
                 more = f", ... ({len(columns) - limit} more)" if len(columns) > limit else ""
@@ -550,7 +569,8 @@ class SQLValidator:
         try:
             qualified = qualify(
                 tree.copy(),
-                schema=cast("dict[str, object]", self.schema),
+                schema=self._qualify_schema(),
+                db=self.data_schema if self.extra_schemas else None,
                 dialect=self.dialect,
                 validate_qualify_columns=True,
                 quote_identifiers=False,
@@ -588,7 +608,7 @@ class SQLValidator:
                     continue
                 source = self._resolve(scope, table_alias)
                 if isinstance(source, exp.Table):
-                    base = source.name.lower()
+                    base = self._key((source.db or "").lower(), source.name.lower())
                     if name in self.pii.get(base, set()):
                         if name in explicit:
                             result.violations.append(

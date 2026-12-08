@@ -25,6 +25,7 @@ def connection_settings(base: Settings, connection: Connection) -> Settings:
         "db_dialect": connection.dialect,
         "reader_database_url": url,
         "data_schema": connection.data_schema,
+        "extra_schemas": connection.extra_schemas,
         "seed_demo": False,
         "region_scope": "*",
     }
@@ -177,14 +178,22 @@ def _probe(connection: Connection, timeout_s: int = 10) -> list[str]:
             cursor = conn.cursor()
             rights = [r[0] for r in cursor.execute(_ORACLE_RIGHTS)]
             rights += [f"role {r[0]}" for r in cursor.execute(_ORACLE_ROLES)]
-            if connection.username.upper() == connection.data_schema.upper():
-                rights.insert(0, f"owner of schema {connection.data_schema}")
+            for schema in (connection.data_schema, *connection.extra_schemas):
+                if connection.username.upper() == schema.upper():
+                    rights.insert(0, f"owner of schema {schema}")
         return rights
     import psycopg
 
     with psycopg.connect(connection.url(), connect_timeout=timeout_s) as conn:
-        rows = conn.execute(_POSTGRES_RIGHTS, {"schema": connection.data_schema}).fetchall()
-    return [str(r[0]) for r in rows]
+        found: list[str] = []
+        for schema in (connection.data_schema, *connection.extra_schemas):
+            for (raw,) in conn.execute(_POSTGRES_RIGHTS, {"schema": schema}).fetchall():
+                right = str(raw)
+                if schema != connection.data_schema and " ON " in right and not right.startswith("CREATE"):
+                    right = right.replace(" ON ", f" ON {schema}.", 1)
+                if right not in found:
+                    found.append(right)
+    return found
 
 
 def summarize_rights(rights: list[str]) -> list[str]:
@@ -216,6 +225,14 @@ def _warnings(tables: list[str], connection: Connection, rights: list[str]) -> l
             f"aucune table visible dans le schéma {connection.data_schema} pour {connection.username} "
             "(droits SELECT accordés ? nom du schéma ?)"
         )
+    for schema in connection.extra_schemas:
+        if schema.lower() != connection.data_schema.lower() and not any(
+            t.startswith(f"{schema.lower()}.") for t in tables
+        ):
+            warnings.append(
+                f"aucune table visible dans le schéma {schema} pour {connection.username} "
+                "(droits SELECT accordés ? nom du schéma ?)"
+            )
     return warnings
 
 
