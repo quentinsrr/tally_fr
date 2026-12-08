@@ -307,6 +307,17 @@ export type BackupFile = { name: string; size: number; created_at: string };
 export type ServerSettings = { values: EditableSettings; defaults: EditableSettings; overridden: (keyof EditableSettings)[];
   provider: string; models: string[] | null; backups: BackupFile[];
   server: { cookie_secure: boolean; secret_key: string; cors_origins: string[] } };
+export type EvalItem = { id: string; category: string; question: string; expect?: "answer" | "clarify" | "block";
+  gold_sql?: string; order_matters?: boolean; follow_up_of?: string | null; notes?: string; [key: string]: unknown };
+export type EvalRecord = { id: string; question: string; expect: string; status: string; correct?: boolean; blocked?: boolean;
+  clarified?: boolean; sql: string; answer: string; error: string; total_ms: number; corrections: number;
+  comparison?: { match: boolean; method: string; detail?: string; reason?: string }; gold_row_count?: number; row_count?: number };
+export type EvalSummary = { items: number; execution_accuracy: { correct: number; total: number; accuracy: number | null };
+  passed?: { count: number; total: number };
+  [key: string]: unknown };
+export type EvalRun = { id: number; status: "running" | "done" | "failed" | "cancelled" | "interrupted"; started_by: string;
+  started_at: string; finished_at: string | null; model: string; total: number; done: number; error: string;
+  summary: EvalSummary | null; items?: EvalRecord[] };
 export type LayerVersion = { id: number; author: string; source: string; created_at: string; size: number; lines: number };
 export type LayerSave = { ok: boolean; saved: boolean; problems: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
@@ -343,6 +354,15 @@ export const api = {
   tables: (id: string) => json<{ tables: ExposedTable[] }>(`/api/connections/${id}/tables`),
   saveTables: (id: string, tables: Record<string, TableChange>) =>
     json<LayerSave>(`/api/connections/${id}/tables`, send("PUT", { tables })),
+  evalItems: (id: string) => json<{ items: EvalItem[] }>(`/api/connections/${id}/eval/items`),
+  saveEvalItems: (id: string, items: EvalItem[]) => json<{ items: EvalItem[] }>(`/api/connections/${id}/eval/items`, send("PUT", { items })),
+  importEvalItems: (id: string, yaml: string) => json<{ items: EvalItem[] }>(`/api/connections/${id}/eval/import`, send("POST", { yaml })),
+  checkGold: (id: string, gold_sql: string) =>
+    json<{ ok: boolean; error?: string; row_count?: number; rows?: string[][] }>(`/api/connections/${id}/eval/check`, send("POST", { gold_sql })),
+  evalRuns: (id: string) => json<{ runs: EvalRun[] }>(`/api/connections/${id}/eval/runs`),
+  evalRun: (id: string, run: number) => json<EvalRun>(`/api/connections/${id}/eval/runs/${run}`),
+  startEval: (id: string) => json<{ id: number }>(`/api/connections/${id}/eval/runs`, send("POST")),
+  cancelEval: (id: string, run: number) => json<void>(`/api/connections/${id}/eval/runs/${run}/cancel`, send("POST")),
   layer: (id: string) => json<{ yaml: string }>(`/api/connections/${id}/layer`),
   saveLayer: (id: string, yaml: string, options: { force?: boolean; dry_run?: boolean; source?: "editor" | "import" } = {}) =>
     json<LayerSave>(`/api/connections/${id}/layer`, send("PUT", { yaml, ...options })),

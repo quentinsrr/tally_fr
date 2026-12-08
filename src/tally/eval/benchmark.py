@@ -52,7 +52,13 @@ class BenchmarkItem(BaseModel):
 
 
 def load_benchmark(path: Path) -> list[BenchmarkItem]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+    return check_items(yaml.safe_load(path.read_text(encoding="utf-8")) or [])
+
+
+def check_items(data: list[Any]) -> list[BenchmarkItem]:
+    """Validated items: unique ids, follow-ups that point to an item of the set."""
+    if not isinstance(data, list):
+        raise ValueError("a list of questions is expected")
     items = [BenchmarkItem.model_validate(raw) for raw in data]
     ids = [item.id for item in items]
     duplicates = {i for i in ids if ids.count(i) > 1}

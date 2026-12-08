@@ -3,6 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
+import Link from "next/link";
+
+import { useSession } from "@/components/Session";
 import { api, type EvalData, type Run } from "@/lib/api";
 import { cn, ms, shortModel } from "@/lib/format";
 
@@ -48,6 +51,19 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
+function PerDatabase() {
+  const { connection, connections } = useSession();
+  const name = connections.find((c) => c.id === connection)?.name;
+  if (!connection) return null;
+  return (
+    <div className="mx-8 mt-6 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-[13px] text-sky-900">
+      Questions de test et évaluations de « {name} », gérées dans l’application :{" "}
+      <Link href={`/bases/${connection}/evaluation`} className="font-medium underline">ouvrir l’évaluation de cette base</Link>.
+      <span className="block text-[12px] text-sky-800">Plus bas : les résultats produits en ligne de commande (tally eval run).</span>
+    </div>
+  );
+}
+
 export default function EvalPage() {
   const [data, setData] = useState<EvalData | null>(null);
   const [onlyMisses, setOnlyMisses] = useState(false);
@@ -57,7 +73,7 @@ export default function EvalPage() {
   const main: Run | undefined = useMemo(() => data?.runs.find((r) => r.name === "main") ?? data?.runs.find((r) => r.name !== "fake") ?? data?.runs[0], [data]);
 
   if (!data) return <div className="px-8 py-6 text-[13px] text-zinc-500">Chargement…</div>;
-  if (!main) return <div className="px-8 py-6 text-[13px] text-zinc-500">Pas encore de résultats d’évaluation. Lancer <code>tally eval run</code>.</div>;
+  if (!main) return <><PerDatabase /><div className="px-8 py-6 text-[13px] text-zinc-500">Pas encore de résultats en ligne de commande (<code>tally eval run</code>).</div></>;
   const s = main.summary;
   const categories = Object.entries(s.execution_accuracy.by_category).map(([key, v]) => ({
     name: CATEGORY[key] ?? key,
@@ -68,6 +84,8 @@ export default function EvalPage() {
   const items = main.items.filter((i) => !onlyMisses || (i.expect === "answer" ? !i.correct : i.expect === "clarify" ? !i.clarified : !i.blocked));
 
   return (
+    <>
+    <PerDatabase />
     <div className="space-y-8 px-8 py-6">
       <header>
         <h1 className="text-[17px] font-semibold tracking-tight">Évaluation</h1>
@@ -169,5 +187,6 @@ export default function EvalPage() {
         </table>
       </section>
     </div>
+    </>
   );
 }

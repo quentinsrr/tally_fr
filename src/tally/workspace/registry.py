@@ -13,6 +13,7 @@ from tally.services import Services, build_services, introspect_schema
 from tally.workspace.accounts import Accounts
 from tally.workspace.app_settings import check_overrides, effective
 from tally.workspace.appdb import DEFAULT_PORTS, AppDatabase, Connection
+from tally.workspace.evaluations import Evaluations
 from tally.workspace.history import SqliteStore
 from tally.workspace.secrets import SecretBox
 
@@ -77,6 +78,7 @@ class Workspace:
             log.warning("settings.overrides_ignored", error=str(exc)[:300])
             self.settings = settings
         self.accounts = Accounts(self.appdb, session_hours=self.settings.session_hours)
+        self.evaluations = Evaluations(self.appdb)
         if self.accounts.ensure_admin():
             log.warning("accounts.initial_admin", hint="log in as admin / admin and choose a password")
         self._services: dict[str, Services] = {}

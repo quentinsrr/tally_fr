@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from tally.agent.store import SavedQuestion
 from tally.api.auth import ActorMiddleware, CurrentUser, auth_routes
 from tally.api.connections import connection_routes
+from tally.api.eval_routes import eval_routes
 from tally.api.evaluation import load_results
 from tally.api.settings_routes import settings_routes
 from tally.config import Settings, get_settings
@@ -266,6 +267,7 @@ def create_app(
     app.include_router(connection_routes())
     app.include_router(auth_routes())
     app.include_router(settings_routes())
+    app.include_router(eval_routes())
     app.add_middleware(ActorMiddleware)
 
     return app
