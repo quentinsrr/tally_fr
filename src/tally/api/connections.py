@@ -1,0 +1,154 @@
+"""Administration of the business databases: connections (encrypted passwords) and their semantic layers.
+
+Step 1 of the multi-database work: no accounts yet, so the API must only listen on 127.0.0.1 (tally.sh does).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+
+import yaml
+from fastapi import APIRouter, Body, HTTPException, Request
+from pydantic import BaseModel, Field, ValidationError
+
+from tally.schema.semantic import parse_semantic_layer
+from tally.services import introspect_schema, layer_problems
+from tally.workspace.appdb import DEFAULT_PORTS, Connection
+from tally.workspace.registry import Workspace, connection_layer, connection_settings
+
+
+class ConnectionIn(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=120)
+    dialect: str = Field(pattern="^(oracle|postgres)$")
+    host: str = Field(min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    database: str = Field(min_length=1, max_length=128)
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(default="", max_length=512)
+    """Empty on an update = keep the stored password."""
+    data_schema: str = Field(min_length=1, max_length=128)
+
+    def connection(self, layer_yaml: str = "") -> Connection:
+        return Connection(
+            id=self.id.strip().lower(),
+            name=self.name.strip(),
+            dialect=self.dialect,
+            host=self.host.strip(),
+            port=self.port or DEFAULT_PORTS[self.dialect],
+            database=self.database.strip(),
+            username=self.username.strip(),
+            password=self.password,
+            data_schema=self.data_schema.strip(),
+            layer_yaml=layer_yaml,
+        )
+
+
+def _workspace(request: Request) -> Workspace:
+    workspace: Workspace | None = request.app.state.workspace
+    if workspace is None:
+        raise HTTPException(503, "the application database is not enabled")
+    return workspace
+
+
+def _existing(workspace: Workspace, connection_id: str) -> Connection:
+    connection = workspace.appdb.get(connection_id)
+    if connection is None:
+        raise HTTPException(404, f"unknown connection {connection_id!r}")
+    return connection
+
+
+def connection_routes() -> APIRouter:
+    router = APIRouter(prefix="/api/connections", tags=["connections"])
+
+    @router.get("")
+    def list_connections(request: Request) -> dict[str, Any]:
+        workspace = _workspace(request)
+        return {
+            "default": workspace.default_id(),
+            "connections": [c.public() for c in workspace.appdb.connections()],
+        }
+
+    @router.post("", status_code=201)
+    def create(request: Request, body: ConnectionIn) -> dict[str, Any]:
+        workspace = _workspace(request)
+        if workspace.appdb.get(body.id.strip().lower()) is not None:
+            raise HTTPException(409, f"a connection {body.id!r} already exists")
+        try:
+            return workspace.appdb.save(body.connection()).public()
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.put("/{connection_id}")
+    def update(request: Request, connection_id: str, body: ConnectionIn) -> dict[str, Any]:
+        workspace = _workspace(request)
+        old = _existing(workspace, connection_id)
+        if body.id.strip().lower() != connection_id:
+            raise HTTPException(422, "the identifier of a connection cannot change")
+        try:
+            saved = workspace.appdb.save(body.connection(old.layer_yaml), keep_password=True)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        workspace.invalidate(connection_id)
+        return saved.public()
+
+    @router.delete("/{connection_id}", status_code=204)
+    def delete(request: Request, connection_id: str) -> None:
+        workspace = _workspace(request)
+        workspace.invalidate(connection_id)
+        if not workspace.appdb.delete(connection_id):
+            raise HTTPException(404, f"unknown connection {connection_id!r}")
+
+    @router.post("/test")
+    def test(request: Request, body: ConnectionIn) -> dict[str, Any]:
+        """Try the connection as typed in the form (an empty password reuses the stored one)."""
+        workspace = _workspace(request)
+        connection = body.connection()
+        stored = workspace.appdb.get(connection.id)
+        if stored is not None:
+            connection.layer_yaml = stored.layer_yaml
+            if not connection.password:
+                connection.password = stored.password
+        try:
+            connection.check()
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        return workspace.test(connection)
+
+    @router.get("/{connection_id}/layer")
+    def get_layer(request: Request, connection_id: str) -> dict[str, Any]:
+        connection = _existing(_workspace(request), connection_id)
+        return {"yaml": connection.layer_yaml}
+
+    @router.put("/{connection_id}/layer")
+    def put_layer(
+        request: Request,
+        connection_id: str,
+        yaml_text: Annotated[str, Body(embed=True, alias="yaml", max_length=2_000_000)],
+        force: Annotated[bool, Body(embed=True)] = False,
+    ) -> dict[str, Any]:
+        """Check the layer (syntax, references, against the live database), then save it unless problems are found
+        (force=true saves anyway, e.g. while a grant is pending)."""
+        workspace = _workspace(request)
+        connection = _existing(workspace, connection_id)
+        try:
+            layer = parse_semantic_layer(yaml_text)
+        except (yaml.YAMLError, ValidationError, ValueError) as exc:
+            return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
+        candidate = Connection(**{**connection.__dict__, "layer_yaml": yaml_text})
+        try:
+            catalog = introspect_schema(connection_settings(workspace.settings, candidate), connection_layer(candidate))
+        except Exception as exc:
+            return {"ok": False, "saved": False, "problems": [f"database: {_first_lines(str(exc))}"]}
+        problems = layer_problems(catalog, layer)
+        if problems and not force:
+            return {"ok": False, "saved": False, "problems": problems}
+        workspace.appdb.save(candidate, keep_password=True)
+        workspace.invalidate(connection_id)
+        return {"ok": not problems, "saved": True, "problems": problems}
+
+    return router
+
+
+def _first_lines(message: str, lines: int = 6) -> str:
+    return "\n".join(message.strip().splitlines()[:lines])[:1000]

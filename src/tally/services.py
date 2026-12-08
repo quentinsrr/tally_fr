@@ -145,12 +145,14 @@ def build_services(
     seed_demo: bool | None = None,
     memory_store: bool = False,
     tag: str = "app",
+    layer: SemanticLayer | None = None,
 ) -> Services:
+    """`layer`: the semantic layer itself (from the application database); None = TALLY_SEMANTIC_LAYER_FILE."""
     db: Database | OracleDatabase
     if settings.db_dialect == "oracle":
-        db, layer, catalog, executor = _oracle_backend(settings)
+        db, layer, catalog, executor = _oracle_backend(settings, layer)
     else:
-        db, layer, catalog, executor = _postgres_backend(settings, seed_demo)
+        db, layer, catalog, executor = _postgres_backend(settings, seed_demo, layer)
     return _assemble(settings, db, layer, catalog, executor, llm=llm, store=store, memory_store=memory_store, tag=tag)
 
 
@@ -182,8 +184,11 @@ def layer_problems(catalog: Catalog, layer: SemanticLayer) -> list[str]:
                 problems.append(f"tables.{table}: no such table visible to the reader (typo, or no SELECT grant?)")
             continue
         known = {c.name for c in info.columns}
+        # A personal-data column the reader cannot see is the intended setup (no SELECT grant), not a typo.
         problems.extend(
-            f"tables.{table}.columns.{column}: no such column" for column in meta.columns if column not in known
+            f"tables.{table}.columns.{column}: no such column"
+            for column, column_meta in meta.columns.items()
+            if column not in known and not column_meta.pii
         )
     for left, right in layer.joins:
         for side in (left, right):
@@ -194,12 +199,14 @@ def layer_problems(catalog: Catalog, layer: SemanticLayer) -> list[str]:
     return problems
 
 
-def _oracle_backend(settings: Settings) -> tuple[OracleDatabase, SemanticLayer, Catalog, Executor]:
+def _oracle_backend(
+    settings: Settings, layer: SemanticLayer | None = None
+) -> tuple[OracleDatabase, SemanticLayer, Catalog, Executor]:
     if settings.region_scope != "*":
         raise RuntimeError("TALLY_REGION_SCOPE (row-level security) is only implemented for PostgreSQL")
     if not settings.reader_database_url:
         raise RuntimeError("TALLY_DB_DIALECT=oracle needs TALLY_READER_DATABASE_URL=oracle://user:pw@host:1521/SERVICE")
-    layer = load_layer(settings)
+    layer = layer if layer is not None else load_layer(settings)
     db = OracleDatabase(settings.reader_database_url, schema=settings.data_schema, timezone=layer.reporting.timezone)
     with db.reader() as conn:
         catalog = introspect_oracle(conn, schema=settings.data_schema, layer=layer)
@@ -209,7 +216,9 @@ def _oracle_backend(settings: Settings) -> tuple[OracleDatabase, SemanticLayer, 
     return db, layer, catalog, executor
 
 
-def _postgres_backend(settings: Settings, seed_demo: bool | None) -> tuple[Database, SemanticLayer, Catalog, Executor]:
+def _postgres_backend(
+    settings: Settings, seed_demo: bool | None, layer: SemanticLayer | None = None
+) -> tuple[Database, SemanticLayer, Catalog, Executor]:
     db = Database(settings.database_url, settings.resolved_reader_url)
     if seed_demo if seed_demo is not None else settings.seed_demo:
         from tally.demo.seed import is_seeded, seed  # the demo is optional: never imported for a real database
@@ -235,7 +244,7 @@ def _postgres_backend(settings: Settings, seed_demo: bool | None) -> tuple[Datab
                     f"TALLY_REGION_SCOPE={settings.region_scope!r} needs the row-level security policies; "
                     "re-run `tally seed` (or `tally setup-reader`) with TALLY_RLS=true"
                 )
-    layer = load_layer(settings)
+    layer = layer if layer is not None else load_layer(settings)
     catalog = build_catalog(db, settings, layer)
     executor = ReadOnlyExecutor(
         db,

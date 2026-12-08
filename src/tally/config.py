@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     """NOLOGIN role (granted to the reader) whose row-level security policy admits only TALLY_REGION_SCOPE's rows."""
     data_schema: str = "public"
     """Schema with the business tables the agent may query."""
+    instance_dir: Path = Path("instance")
+    """Tally's own data on the server: the application database (connections, semantic layers) and the secret key."""
+    secret_key: str = ""
+    """Key that encrypts the database passwords kept in the application database. Empty = instance/secret.key,
+    created on first use. Losing it means re-entering every connection password."""
     app_schema: str = "tally"
     """Schema for Tally's own tables; the reader role has no access to it."""
     seed_demo: bool = False

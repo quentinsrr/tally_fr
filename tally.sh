@@ -76,6 +76,12 @@ prerequis() {
 demarrer() {
   prerequis
   mkdir -p "$RUN"
+  # Première fois : la base du profil devient la première connexion, gérée ensuite dans l'application.
+  if [[ -z "$(cd "$RACINE" && "$TALLY" connections list --ids 2>/dev/null)" ]]; then
+    info "première connexion : import de la base du profil…"
+    (cd "$RACINE" && "$TALLY" connections import --id principale --name "Base principale") \
+      || echec "import impossible : vérifier le profil ${PROFIL#"$RACINE"/}"
+  fi
   echo "Démarrage"
   if en_marche api; then ok "serveur déjà lancé"
   else

@@ -633,3 +633,56 @@ def eval_ledger() -> None:
 def main() -> None:  # pragma: no cover
     os.environ.setdefault("PYTHONUTF8", "1")
     app()
+
+
+connections_app = typer.Typer(help="Databases kept in the application database (instance/).", no_args_is_help=True)
+app.add_typer(connections_app, name="connections")
+
+
+@connections_app.command("list")
+def connections_list(
+    ids: Annotated[bool, typer.Option("--ids", help="Only the identifiers, one per line (for scripts).")] = False,
+) -> None:
+    """The connections the web UI offers (passwords are never shown)."""
+    from tally.workspace.registry import Workspace
+
+    workspace = Workspace(_settings())
+    rows = workspace.appdb.connections()
+    if ids:
+        for c in rows:
+            print(c.id)
+        return
+    if not rows:
+        console.print("no connection yet: add one in the web UI, or `tally connections import`")
+    for c in rows:
+        console.print(f"{c.id:<16} {c.dialect:<8} {c.username}@{c.host}:{c.port}/{c.database}  schema {c.data_schema}"
+                      f"  layer {'yes' if c.layer_yaml.strip() else 'no'}  ({c.name})")  # fmt: skip
+
+
+@connections_app.command("import")
+def connections_import(
+    connection_id: Annotated[
+        str, typer.Option("--id", help="Identifier (lower case, digits, - and _).")
+    ] = "principale",
+    name: Annotated[str, typer.Option(help="Name shown in the web UI.")] = "",
+    replace: Annotated[bool, typer.Option(help="Overwrite a connection with the same identifier.")] = False,
+) -> None:
+    """Copy the database of the current settings (.env / TALLY_ENV_FILE) and its semantic layer file into the
+    application database, so it can then be managed from the web UI."""
+    from tally.workspace.registry import Workspace, connection_from_settings
+
+    settings = _settings()
+    workspace = Workspace(settings)
+    if workspace.appdb.get(connection_id) is not None and not replace:
+        console.print(f"[yellow]a connection {connection_id!r} already exists (--replace to overwrite)[/yellow]")
+        raise typer.Exit(1)
+    layer_file = settings.semantic_layer_file
+    layer_yaml = layer_file.read_text(encoding="utf-8") if layer_file.exists() else ""
+    connection = connection_from_settings(settings, connection_id, name or connection_id, layer_yaml)
+    report = workspace.test(connection)
+    if not report["ok"]:
+        console.print(f"[red]connection failed:[/red] {report['error']}")
+        raise typer.Exit(1)
+    workspace.appdb.save(connection)
+    console.print(f"[green]imported[/green] {connection_id}: {len(report['tables'])} tables, layer "
+                  f"{layer_file if layer_yaml else 'none'}")  # fmt: skip

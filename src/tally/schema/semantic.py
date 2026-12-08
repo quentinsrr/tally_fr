@@ -173,5 +173,12 @@ EMPTY_LAYER = SemanticLayer()
 
 
 def load_semantic_layer(path: Path) -> SemanticLayer:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return parse_semantic_layer(path.read_text(encoding="utf-8"))
+
+
+def parse_semantic_layer(text: str) -> SemanticLayer:
+    """A semantic layer from YAML text (a file, or the copy kept in Tally's application database)."""
+    data = yaml.safe_load(text) or {}
+    if not isinstance(data, dict):
+        raise ValueError("a semantic layer is a YAML mapping (version, company, tables...)")
     return SemanticLayer.model_validate(data)

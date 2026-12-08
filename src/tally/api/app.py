@@ -10,17 +10,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from tally.agent.store import SavedQuestion
+from tally.api.connections import connection_routes
 from tally.api.evaluation import load_results
 from tally.config import Settings, get_settings
 from tally.logging_config import configure_logging, get_logger
 from tally.services import Services, build_services
 from tally.sql.expand import expand_views
+from tally.workspace.registry import Workspace
 
 log = get_logger(__name__)
 
@@ -46,10 +48,28 @@ class ValidateRequest(BaseModel):
     sql: str = Field(min_length=1, max_length=20000)
 
 
-def get_services(request: Request) -> Services:
+def get_services(
+    request: Request,
+    connection: Annotated[str | None, Query(max_length=40)] = None,
+    x_tally_connection: Annotated[str | None, Header(max_length=40)] = None,
+) -> Services:
+    """The agent of the requested connection (?connection= or X-Tally-Connection), else the first one; with no
+    connection in the application database, the single database configured in .env."""
+    workspace: Workspace | None = request.app.state.workspace
+    wanted = connection or x_tally_connection
+    if workspace is not None and (wanted or request.app.state.services is None):
+        target = wanted or workspace.default_id()
+        if target is not None:
+            try:
+                return workspace.services(target)
+            except KeyError:
+                raise HTTPException(404, f"unknown connection {target!r}") from None
+            except Exception as exc:
+                log.warning("workspace.unavailable", connection=target, error=str(exc)[:300])
+                raise HTTPException(503, f"database {target!r} unavailable: {str(exc).splitlines()[0][:200]}") from exc
     services: Services | None = request.app.state.services
     if services is None:
-        raise HTTPException(503, "starting up")
+        raise HTTPException(503, "no database configured: add one in Bases de données")
     return services
 
 
@@ -60,17 +80,24 @@ def _sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-def create_app(services: Services | None = None, settings: Settings | None = None) -> FastAPI:
+def create_app(
+    services: Services | None = None, settings: Settings | None = None, workspace: Workspace | None = None
+) -> FastAPI:
     settings = settings or (services.settings if services else get_settings())
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if getattr(app.state, "services", None) is None:
+        if getattr(app.state, "services", None) is None and app.state.workspace is None:
             configure_logging(settings.log_level, settings.log_format)
-            app.state.services = await asyncio.to_thread(build_services, settings, tag="api")
+            app.state.workspace = Workspace(settings)
+            if app.state.workspace.default_id() is None:
+                # No connection in the application database yet: the database of .env, as before.
+                app.state.services = await asyncio.to_thread(build_services, settings, tag="api")
         yield
         if app.state.services is not None:
             app.state.services.close()
+        if app.state.workspace is not None:
+            app.state.workspace.close()
 
     app = FastAPI(
         title="Tally",
@@ -79,11 +106,12 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
         lifespan=lifespan,
     )
     app.state.services = services
+    app.state.workspace = workspace
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
-        allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
+        allow_headers=["Content-Type", "X-Tally-Connection"],
     )
 
     @app.get("/health")
@@ -207,6 +235,8 @@ def create_app(services: Services | None = None, settings: Settings | None = Non
     @app.get("/api/eval")
     def evaluation(svc: Svc) -> dict[str, Any]:
         return load_results(svc.settings.results_dir)
+
+    app.include_router(connection_routes())
 
     return app
 

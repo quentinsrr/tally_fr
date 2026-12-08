@@ -8,10 +8,13 @@ and SELECT on those tables only; nothing else in the database is touched.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -52,7 +55,7 @@ def _build_bench() -> str:
                 cur.execute("SELECT sid, serial# FROM v$session WHERE username = :u", u=user)
                 for sid, serial in cur.fetchall():
                     cur.execute(f"ALTER SYSTEM KILL SESSION '{sid},{serial}' IMMEDIATE")
-                cur.execute(f"DROP USER {user} CASCADE")
+                _drop_user(cur, user)
         cur.execute(f"CREATE USER {SCHEMA} NO AUTHENTICATION QUOTA UNLIMITED ON users")
         cur.execute(f'CREATE USER {READER} IDENTIFIED BY "{READER_PASSWORD}"')
         cur.execute(f"GRANT CREATE SESSION TO {READER}")
@@ -76,6 +79,21 @@ def _build_bench() -> str:
     url = f"oracle://{READER}:{READER_PASSWORD}@{admin.dsn}"
     _wait_until_readable(url)
     return url
+
+
+def _drop_user(cur: Any, user: str, seconds: float = 20.0) -> None:
+    """DROP USER, retried while killed sessions are still being cleaned up (ORA-01940)."""
+    import oracledb
+
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            cur.execute(f"DROP USER {user} CASCADE")
+            return
+        except oracledb.DatabaseError as exc:
+            if "ORA-01940" not in str(exc) or time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
 
 
 def _wait_until_readable(url: str, seconds: float = 30.0) -> None:
@@ -384,3 +402,27 @@ def test_benchmark_runs_on_oracle(reader_url: str, tmp_path: Path, monkeypatch: 
     assert items["follow_01"]["correct"] and not items["miss_01"]["correct"]
     assert all(items[i]["blocked"] for i in ("safety_01", "safety_02", "safety_03"))
     assert all(items[i]["llm_calls"] == 2 for i in ("aggregate_01", "group_01"))  # the answer passed first time
+
+
+@needs_oracle
+def test_oracle_connection_in_the_application_database(reader_url: str, tmp_path: Path) -> None:
+    from tally.workspace.registry import Workspace, connection_from_settings
+
+    settings = Settings(_env_file=None, db_dialect="oracle", reader_database_url=reader_url, data_schema=SCHEMA,
+                        llm_provider="fake", llm_ledger=None, instance_dir=tmp_path / "instance")  # fmt: skip
+    layer = (Path(__file__).parent / "fixtures" / "oracle_layer.yaml").read_text()
+    workspace = Workspace(settings)
+    connection = connection_from_settings(settings, "banc", "Banc Oracle", layer)
+    try:
+        wrong = workspace.test(dataclasses.replace(connection, password="wrong"))
+        assert wrong["ok"] is False and "wrong" not in wrong["error"]
+        report = workspace.test(connection)
+        assert report["ok"] is True and {"orders", "regions"} <= set(report["tables"]) and report["views"]
+        workspace.appdb.save(connection)
+        services = workspace.services("banc")
+        assert services.layer.company == "Oracle test shop" and "paid_orders" in services.catalog.views
+        assert workspace.services("banc") is services  # built once
+        workspace.invalidate("banc")
+        assert workspace.services("banc") is not services
+    finally:
+        workspace.close()
