@@ -288,6 +288,10 @@ export type UserRow = {
 export type ConnectionSummary = { id: string; name: string; dialect: string; host?: string; port?: number;
   database?: string; username?: string; data_schema?: string; has_password?: boolean; has_layer?: boolean;
   updated_at?: string };
+export type ConnectionForm = { id: string; name: string; dialect: "oracle" | "postgres"; host: string; port: number | null;
+  database: string; username: string; password: string; data_schema: string };
+export type ConnectionTest = { ok: boolean; error?: string; tables?: string[]; views?: string[]; write_rights?: string[];
+  warnings?: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
 
 const send = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -311,6 +315,10 @@ export const api = {
   updateUser: (id: number, body: Partial<{ role: string; active: boolean; display_name: string; connections: string[]; password: string }>) =>
     json<UserRow>(`/api/users/${id}`, send("PUT", body)),
   deleteUser: (id: number) => json<void>(`/api/users/${id}`, send("DELETE")),
+  createConnection: (body: ConnectionForm) => json<ConnectionSummary>("/api/connections", send("POST", body)),
+  updateConnection: (id: string, body: ConnectionForm) => json<ConnectionSummary>(`/api/connections/${id}`, send("PUT", body)),
+  deleteConnection: (id: string) => json<void>(`/api/connections/${id}`, send("DELETE")),
+  testConnection: (body: ConnectionForm) => json<ConnectionTest>("/api/connections/test", send("POST", body)),
 };
 
 export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null };

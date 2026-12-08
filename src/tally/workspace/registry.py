@@ -111,12 +111,21 @@ class Workspace:
     def test(self, connection: Connection) -> dict[str, Any]:
         """Connect as the account and read the catalog, without saving anything."""
         try:
-            _probe(connection)
+            rights = _probe(connection)
             catalog = introspect_schema(connection_settings(self.settings, connection), connection_layer(connection))
         except Exception as exc:  # the message goes back to the administrator
-            return {"ok": False, "error": _short(str(exc))}
+            message = _short(str(exc))
+            if "ORA-01435" in message or "ORA-01918" in message:  # CURRENT_SCHEMA set to a schema that does not exist
+                message = f"schéma {connection.data_schema} introuvable ({message})"
+            return {"ok": False, "error": message}
         tables = sorted(catalog.tables)
-        return {"ok": True, "tables": tables, "views": sorted(catalog.views), "warnings": _warnings(tables, connection)}
+        return {
+            "ok": True,
+            "tables": tables,
+            "views": sorted(catalog.views),
+            "write_rights": rights,
+            "warnings": _warnings(tables, connection, rights),
+        }
 
     def close(self) -> None:
         with self._guard:
@@ -125,8 +134,38 @@ class Workspace:
             item.close()
 
 
-def _probe(connection: Connection, timeout_s: int = 10) -> None:
-    """One direct connection, so a wrong password or host fails at once (a pool would keep retrying)."""
+_ORACLE_RIGHTS = """
+SELECT privilege FROM session_privs
+WHERE privilege NOT IN ('CREATE SESSION', 'SET CONTAINER', 'SELECT ANY TABLE', 'SELECT ANY DICTIONARY',
+                        'SELECT ANY SEQUENCE', 'READ ANY TABLE', 'ALTER SESSION', 'RESTRICTED SESSION')
+  AND (privilege LIKE 'CREATE%' OR privilege LIKE 'ALTER%' OR privilege LIKE 'DROP%' OR privilege LIKE 'INSERT%'
+       OR privilege LIKE 'UPDATE%' OR privilege LIKE 'DELETE%' OR privilege LIKE 'EXECUTE ANY%'
+       OR privilege LIKE 'GRANT%' OR privilege LIKE '%ANY TABLE' OR privilege LIKE 'LOCK%')
+UNION
+SELECT DISTINCT privilege || ' ON ' || table_name FROM user_tab_privs
+WHERE grantee IN (USER, 'PUBLIC') AND privilege IN ('INSERT', 'UPDATE', 'DELETE', 'ALTER', 'INDEX')
+  AND owner NOT IN ('SYS', 'SYSTEM')
+"""
+_ORACLE_ROLES = (
+    "SELECT role FROM session_roles"
+    " WHERE role IN ('DBA', 'RESOURCE', 'IMP_FULL_DATABASE', 'DATAPUMP_IMP_FULL_DATABASE')"
+)
+
+_POSTGRES_RIGHTS = """
+SELECT 'superuser' WHERE (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+UNION ALL SELECT 'CREATEROLE' WHERE (SELECT rolcreaterole FROM pg_roles WHERE rolname = current_user)
+UNION ALL SELECT 'CREATEDB' WHERE (SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user)
+UNION ALL SELECT 'CREATE ON SCHEMA ' || %(schema)s WHERE has_schema_privilege(current_user, %(schema)s, 'CREATE')
+UNION ALL SELECT DISTINCT privilege_type || ' ON ' || table_name FROM information_schema.table_privileges
+  WHERE grantee = current_user AND table_schema = %(schema)s
+    AND privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+UNION ALL SELECT 'OWNER OF ' || tablename FROM pg_tables WHERE schemaname = %(schema)s AND tableowner = current_user
+"""
+
+
+def _probe(connection: Connection, timeout_s: int = 10) -> list[str]:
+    """One direct connection (a wrong password or host fails at once: a pool would keep retrying), and what the
+    account could change in the database. Tally runs every query read-only anyway; the account is the last guard."""
     if connection.dialect == "oracle":
         import oracledb
 
@@ -134,17 +173,50 @@ def _probe(connection: Connection, timeout_s: int = 10) -> None:
 
         target = parse_oracle_url(connection.url())
         params = oracledb.ConnectParams(tcp_connect_timeout=timeout_s, retry_count=0)
-        oracledb.connect(user=target.user, password=target.password, dsn=target.dsn, params=params).close()
-    else:
-        import psycopg
+        with oracledb.connect(user=target.user, password=target.password, dsn=target.dsn, params=params) as conn:
+            cursor = conn.cursor()
+            rights = [r[0] for r in cursor.execute(_ORACLE_RIGHTS)]
+            rights += [f"role {r[0]}" for r in cursor.execute(_ORACLE_ROLES)]
+            if connection.username.upper() == connection.data_schema.upper():
+                rights.insert(0, f"owner of schema {connection.data_schema}")
+        return rights
+    import psycopg
 
-        psycopg.connect(connection.url(), connect_timeout=timeout_s).close()
+    with psycopg.connect(connection.url(), connect_timeout=timeout_s) as conn:
+        rows = conn.execute(_POSTGRES_RIGHTS, {"schema": connection.data_schema}).fetchall()
+    return [str(r[0]) for r in rows]
 
 
-def _warnings(tables: list[str], connection: Connection) -> list[str]:
+def summarize_rights(rights: list[str]) -> list[str]:
+    """["DELETE ON a", "DELETE ON b", "superuser"] -> ["superuser", "DELETE sur 2 tables"]."""
+    grouped: dict[str, int] = {}
+    general: list[str] = []
+    for right in rights:
+        kind, sep, _ = right.partition(" ON ")
+        if sep and not kind.startswith("CREATE"):
+            grouped[kind] = grouped.get(kind, 0) + 1
+        elif right.startswith("OWNER OF "):
+            grouped["propriétaire"] = grouped.get("propriétaire", 0) + 1
+        else:
+            general.append(right)
+    tables = [f"{kind} sur {n} table{'s' if n > 1 else ''}" for kind, n in sorted(grouped.items())]
+    return general + tables
+
+
+def _warnings(tables: list[str], connection: Connection, rights: list[str]) -> list[str]:
+    warnings = []
+    if rights:
+        shown = ", ".join(summarize_rights(rights))
+        warnings.append(
+            f"le compte {connection.username} peut modifier la base ({shown}). Tally n'exécute que des lectures, "
+            "mais un compte en lecture seule (GRANT SELECT uniquement) reste la meilleure protection."
+        )
     if not tables:
-        return [f"no table visible in schema {connection.data_schema} for {connection.username} (grants? schema?)"]
-    return []
+        warnings.append(
+            f"aucune table visible dans le schéma {connection.data_schema} pour {connection.username} "
+            "(droits SELECT accordés ? nom du schéma ?)"
+        )
+    return warnings
 
 
 def _short(message: str) -> str:

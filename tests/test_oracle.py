@@ -418,6 +418,12 @@ def test_oracle_connection_in_the_application_database(reader_url: str, tmp_path
         assert wrong["ok"] is False and "wrong" not in wrong["error"]
         report = workspace.test(connection)
         assert report["ok"] is True and {"orders", "regions"} <= set(report["tables"]) and report["views"]
+        assert report["write_rights"] == [] and report["warnings"] == []
+        missing = workspace.test(dataclasses.replace(connection, data_schema="NOPE"))
+        assert missing["ok"] is False and missing["error"].startswith("schéma NOPE introuvable")
+        admin = parse_oracle_url(ADMIN_URL)
+        risky = workspace.test(dataclasses.replace(connection, username=admin.user, password=admin.password))
+        assert risky["ok"] is True and "role DBA" in risky["write_rights"] and "peut modifier" in risky["warnings"][0]
         workspace.appdb.save(connection)
         services = workspace.services("banc")
         assert services.layer.company == "Oracle test shop" and "paid_orders" in services.catalog.views

@@ -10,6 +10,7 @@ type SessionValue = {
   connections: ConnectionSummary[];
   connection: string;
   chooseConnection: (id: string) => void;
+  refresh: () => void;
   logout: () => void;
 };
 
@@ -68,6 +69,7 @@ export function Session({ children }: { children: ReactNode }) {
       setCurrentConnection(id);
       window.location.reload(); // every page reloads its data for the new database
     },
+    refresh: () => void load(),
     logout: () => {
       void api.logout().finally(() => {
         setMe(null);

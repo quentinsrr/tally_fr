@@ -124,6 +124,15 @@ def test_connections_api_from_creation_to_a_question(client: TestClient) -> None
     assert bad["ok"] is False and "wrong" not in bad["error"]
     good = client.post("/api/connections/test", json=_pg_form()).json()
     assert good["ok"] is True and "orders" in good["tables"]
+    assert good["write_rights"] == [] and good["warnings"] == []  # the demo's reader can only SELECT
+    owner = urlsplit(TEST_DATABASE_URL or "postgresql://tally:tally@localhost:5432/tally_test")
+    risky = client.post("/api/connections/test", json=_pg_form(username=owner.username, password=owner.password)).json()
+    assert risky["ok"] is True and "superuser" in risky["write_rights"]
+    assert "peut modifier la base" in risky["warnings"][0] and "DELETE sur" in risky["warnings"][0]
+    empty = client.post("/api/connections/test", json=_pg_form(data_schema="tally")).json()  # Tally's own schema
+    assert empty["ok"] is True and any("aucune table visible" in w for w in empty["warnings"])
+    missing = client.post("/api/connections/test", json=_pg_form(data_schema="nope")).json()
+    assert missing["ok"] is False and "nope" in missing["error"]
 
     created = client.post("/api/connections", json=_pg_form())
     assert created.status_code == 201 and "password" not in created.json()
