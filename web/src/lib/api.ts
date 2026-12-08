@@ -292,6 +292,9 @@ export type ConnectionForm = { id: string; name: string; dialect: "oracle" | "po
   database: string; username: string; password: string; data_schema: string };
 export type ConnectionTest = { ok: boolean; error?: string; tables?: string[]; views?: string[]; write_rights?: string[];
   warnings?: string[] };
+export type ExposedColumn = { name: string; type: string; primary_key: boolean; pii: boolean; granted: boolean; suggested: boolean };
+export type ExposedTable = { name: string; row_count: number; description: string; allowed: boolean; columns: ExposedColumn[] };
+export type LayerSave = { ok: boolean; saved: boolean; problems: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
 
 const send = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -319,6 +322,9 @@ export const api = {
   updateConnection: (id: string, body: ConnectionForm) => json<ConnectionSummary>(`/api/connections/${id}`, send("PUT", body)),
   deleteConnection: (id: string) => json<void>(`/api/connections/${id}`, send("DELETE")),
   testConnection: (body: ConnectionForm) => json<ConnectionTest>("/api/connections/test", send("POST", body)),
+  tables: (id: string) => json<{ tables: ExposedTable[] }>(`/api/connections/${id}/tables`),
+  saveTables: (id: string, tables: Record<string, { allowed: boolean; pii: string[] }>) =>
+    json<LayerSave>(`/api/connections/${id}/tables`, send("PUT", { tables })),
 };
 
 export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null };

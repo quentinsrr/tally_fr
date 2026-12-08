@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
+import sqlglot
+from sqlglot import exp
+
 from tally.agent.loop import Agent, AgentConfig
 from tally.agent.store import InMemoryStore, PostgresStore, SavedQuestion, Store
 from tally.backends.oracle import OracleDatabase, OracleExecutor, introspect_oracle
@@ -190,12 +193,25 @@ def layer_problems(catalog: Catalog, layer: SemanticLayer) -> list[str]:
             for column, column_meta in meta.columns.items()
             if column not in known and not column_meta.pii
         )
+    hidden = {name for name, meta in layer.tables.items() if not meta.allowed}
     for left, right in layer.joins:
+        if {left.split(".")[0], right.split(".")[0]} & hidden:
+            continue  # a join to a hidden table is simply unused
         for side in (left, right):
             table, column = side.split(".")
             info = catalog.tables.get(table)
             if info is None or info.column(column) is None:
                 problems.append(f"joins: {side} does not exist")
+    for name, view in layer.semantic_views.items():
+        try:
+            used = {t.name.lower() for t in sqlglot.parse_one(view.sql, dialect=layer.dialect).find_all(exp.Table)}
+        except sqlglot.errors.ParseError as exc:
+            problems.append(f"semantic_views.{name}: SQL does not parse ({str(exc).splitlines()[0][:120]})")
+            continue
+        problems.extend(
+            f"semantic_views.{name} reads the hidden table {table}: expose it again or drop the view"
+            for table in sorted(used & hidden)
+        )
     return problems
 
 

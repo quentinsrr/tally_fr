@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { useSession } from "@/components/Session";
@@ -131,6 +132,7 @@ export default function DatabasesPage() {
                 <td className="px-3 py-2 font-mono text-[12px]">{c.username} · {c.data_schema}</td>
                 <td className="px-3 py-2 text-[12.5px]">{c.has_layer ? "oui" : <span className="text-amber-700">pas encore</span>}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <Link href={`/bases/${c.id}`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Tables</Link>
                   <button type="button" onClick={() => open(c)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Modifier</button>
                   <button type="button" onClick={() => void remove(c)} className="rounded px-2 py-1 text-[12px] text-red-700 hover:bg-red-50">Supprimer</button>
                 </td>

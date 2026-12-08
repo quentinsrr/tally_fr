@@ -15,6 +15,7 @@ from tally.api.auth import Admin, CurrentUser
 from tally.schema.semantic import parse_semantic_layer
 from tally.services import introspect_schema, layer_problems
 from tally.workspace.appdb import DEFAULT_PORTS, Connection
+from tally.workspace.layer_edit import all_tables_layer, apply_exposure, exposure
 from tally.workspace.registry import Workspace, connection_layer, connection_settings
 
 
@@ -135,24 +136,60 @@ def connection_routes() -> APIRouter:
         """Check the layer (syntax, references, against the live database), then save it unless problems are found
         (force=true saves anyway, e.g. while a grant is pending)."""
         workspace = _workspace(request)
+        return _check_and_save(workspace, _existing(workspace, connection_id), yaml_text, force)
+
+    @router.get("/{connection_id}/tables")
+    def get_tables(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
+        """Every table the account can read: exposed or not, and the personal-data status of each column."""
+        workspace = _workspace(request)
+        connection = _existing(workspace, connection_id)
+        layer = connection_layer(connection)
+        try:
+            catalog = introspect_schema(connection_settings(workspace.settings, connection), all_tables_layer(layer))
+        except Exception as exc:
+            raise HTTPException(502, f"database: {_first_lines(str(exc), 1)}") from exc
+        return {"tables": exposure(catalog, layer)}
+
+    @router.put("/{connection_id}/tables")
+    def put_tables(
+        request: Request,
+        admin: Admin,
+        connection_id: str,
+        tables: Annotated[dict[str, TableExposure], Body(embed=True)],
+    ) -> dict[str, Any]:
+        """Expose or hide tables and mark personal-data columns (written into the semantic layer)."""
+        workspace = _workspace(request)
         connection = _existing(workspace, connection_id)
         try:
-            layer = parse_semantic_layer(yaml_text)
+            text = apply_exposure(connection.layer_yaml, {k: v.model_dump() for k, v in tables.items()})
         except (yaml.YAMLError, ValidationError, ValueError) as exc:
             return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
-        candidate = Connection(**{**connection.__dict__, "layer_yaml": yaml_text})
-        try:
-            catalog = introspect_schema(connection_settings(workspace.settings, candidate), connection_layer(candidate))
-        except Exception as exc:
-            return {"ok": False, "saved": False, "problems": [f"database: {_first_lines(str(exc))}"]}
-        problems = layer_problems(catalog, layer)
-        if problems and not force:
-            return {"ok": False, "saved": False, "problems": problems}
-        workspace.appdb.save(candidate, keep_password=True)
-        workspace.invalidate(connection_id)
-        return {"ok": not problems, "saved": True, "problems": problems}
+        return _check_and_save(workspace, connection, text, force=False)
 
     return router
+
+
+class TableExposure(BaseModel):
+    allowed: bool = True
+    pii: list[str] = Field(default_factory=list, max_length=2000)
+
+
+def _check_and_save(workspace: Workspace, connection: Connection, yaml_text: str, force: bool) -> dict[str, Any]:
+    try:
+        layer = parse_semantic_layer(yaml_text)
+    except (yaml.YAMLError, ValidationError, ValueError) as exc:
+        return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
+    candidate = Connection(**{**connection.__dict__, "layer_yaml": yaml_text})
+    try:
+        catalog = introspect_schema(connection_settings(workspace.settings, candidate), connection_layer(candidate))
+    except Exception as exc:
+        return {"ok": False, "saved": False, "problems": [f"database: {_first_lines(str(exc))}"]}
+    problems = layer_problems(catalog, layer)
+    if problems and not force:
+        return {"ok": False, "saved": False, "problems": problems}
+    workspace.appdb.save(candidate, keep_password=True)
+    workspace.invalidate(connection.id)
+    return {"ok": not problems, "saved": True, "problems": problems}
 
 
 def _first_lines(message: str, lines: int = 6) -> str:
