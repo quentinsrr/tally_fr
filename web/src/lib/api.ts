@@ -82,6 +82,24 @@ export type Health = {
 };
 
 export type Saved = { id: number; question: string; description: string; category: string };
+export type ConversationSummary = { id: string; title: string; created_at: string; last_at: string; turns: number };
+export type StoredTurn = {
+  id: string; question: string; status: AgentResult["status"]; sql: string; explanation: string; answer: string;
+  columns: string[]; preview: unknown[][]; row_count: number; created_at: string; display?: Partial<AgentResult>;
+};
+
+/** A turn of an earlier conversation, shown again: everything the server kept (older turns: answer, SQL, 10 rows). */
+export function storedResult(conversationId: string, t: StoredTurn): AgentResult {
+  return {
+    conversation_id: conversationId, question: t.question, asked: t.question, status: t.status, sql: t.sql,
+    expanded_sql: "", executed_sql: t.sql, views: [], plan: "", explanation: t.explanation, assumptions: [],
+    columns: t.columns, column_types: [], rows: t.preview, row_count: t.row_count, truncated: t.row_count > t.preview.length,
+    chart: null, answer: t.answer, answer_check: null, answer_source: "", clarification: null, blocked: null, error: "",
+    retrieval: {}, validation: null, plan_cost: null, steps: [], resolved: {}, llm_calls: 0, corrections: 0, model: "",
+    served_models: [], total_ms: 0, llm_ms: 0, db_ms: 0,
+    ...(t.display ?? {}),
+  } as AgentResult;
+}
 
 export type AuditRecord = {
   username?: string;
@@ -334,6 +352,10 @@ const send = (method: string, body?: unknown): RequestInit => ({ method, body: b
 
 export const api = {
   health: () => json<Health>("/health"),
+  conversations: () => json<ConversationSummary[]>("/api/conversations"),
+  conversation: (id: string) => json<{ id: string; turns: StoredTurn[] }>(`/api/conversations/${id}`),
+  renameConversation: (id: string, title: string) => json<{ id: string; title: string }>(`/api/conversations/${id}`, send("PATCH", { title })),
+  deleteConversation: (id: string) => json<void>(`/api/conversations/${id}`, send("DELETE")),
   saved: () => json<Saved[]>("/api/saved"),
   addSaved: (question: string) => json<Saved>("/api/saved", send("POST", { question })),
   deleteSaved: (id: number) => json<void>(`/api/saved/${id}`, send("DELETE")),

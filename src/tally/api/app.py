@@ -43,6 +43,10 @@ class AskRequest(BaseModel):
     clarification: Clarification | None = None
 
 
+class TitleIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
 class SavedIn(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     description: str = Field(default="", max_length=500)
@@ -207,6 +211,19 @@ def create_app(
         if not turns:
             raise HTTPException(404, "conversation not found")
         return {"id": conversation_id, "turns": [t.to_dict() for t in turns]}
+
+    @app.patch("/api/conversations/{conversation_id}")
+    def rename_conversation(conversation_id: str, body: TitleIn, svc: Svc) -> dict[str, Any]:
+        rename = getattr(svc.store, "rename", None)
+        if rename is None or not rename(conversation_id, body.title):
+            raise HTTPException(404, "conversation not found")
+        return {"id": conversation_id, "title": " ".join(body.title.split())}
+
+    @app.delete("/api/conversations/{conversation_id}", status_code=204)
+    def delete_conversation(conversation_id: str, svc: Svc) -> None:
+        delete = getattr(svc.store, "delete_conversation", None)
+        if delete is None or not delete(conversation_id):
+            raise HTTPException(404, "conversation not found")
 
     # ---- saved questions --------------------------------------------------------------------------------------
     @app.get("/api/saved")

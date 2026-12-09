@@ -135,14 +135,35 @@ class SqliteStore:
             )
 
     def conversations(self, limit: int = 50) -> list[dict[str, Any]]:
+        """The current user's conversations on this database, most recently active first."""
         with self.appdb.connect() as conn:
             rows = conn.execute(
-                "SELECT c.id, c.title, c.created_at, (SELECT COUNT(*) FROM turns t WHERE t.conversation_id = c.id)"
-                " AS turns FROM conversations c WHERE c.connection_id = ? AND c.username = ?"
-                " ORDER BY c.created_at DESC LIMIT ?",
+                "SELECT c.id, c.title, c.created_at, COUNT(t.id) AS turns,"
+                " COALESCE(MAX(t.created_at), c.created_at) AS last_at"
+                " FROM conversations c LEFT JOIN turns t ON t.conversation_id = c.id"
+                " WHERE c.connection_id = ? AND c.username = ? GROUP BY c.id HAVING COUNT(t.id) > 0"
+                " ORDER BY last_at DESC LIMIT ?",
                 (self.connection_id, _ACTOR.get().username, limit),
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def set_title(self, conversation_id: str, title: str) -> None:
+        """The title the model wrote in the background (no owner check: called by the agent for its own turn)."""
+        with self.appdb.connect() as conn:
+            conn.execute("UPDATE conversations SET title = ? WHERE id = ?", (title[:200], conversation_id))
+
+    def rename(self, conversation_id: str, title: str) -> bool:
+        if not self.owns(conversation_id) or not title.strip():
+            return False
+        self.set_title(conversation_id, " ".join(title.split()))
+        return True
+
+    def delete_conversation(self, conversation_id: str) -> bool:
+        if not self.owns(conversation_id):
+            return False
+        with self.appdb.connect() as conn:
+            conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+        return True
 
     # ---- audit ---------------------------------------------------------------------------------------------------
     def audit(self, record: AuditRecord) -> None:

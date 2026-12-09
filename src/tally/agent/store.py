@@ -40,6 +40,8 @@ class TurnRecord:
     tables: list[str] = field(default_factory=list)
     created_at: dt.datetime = field(default_factory=_now)
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    display: dict[str, Any] = field(default_factory=dict)
+    """What the web UI needs to show the turn again from the history (answer, chart, up to 200 rows, steps)."""
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

@@ -4,8 +4,9 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { SendIcon, SparkIcon } from "@/components/icons";
+import { useSession } from "@/components/Session";
 import { TurnView, type Turn } from "@/components/TurnView";
-import { api, askStream, type AskBody, type Saved } from "@/lib/api";
+import { api, askStream, storedResult, type AskBody, type ConversationSummary, type Saved } from "@/lib/api";
 import { cn } from "@/lib/format";
 
 export default function Page() {
@@ -23,6 +24,9 @@ function Chat() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Saved[]>([]);
+  const [history, setHistory] = useState<ConversationSummary[]>([]);
+  const [notice, setNotice] = useState("");
+  const { connection } = useSession();
   const [company, setCompany] = useState("");
   const endRef = useRef<HTMLDivElement>(null);
   const autoAsked = useRef(false);
@@ -30,7 +34,20 @@ function Chat() {
   const loadSaved = useCallback(() => {
     api.saved().then(setSaved, () => setSaved([]));
   }, []);
-  useEffect(loadSaved, [loadSaved]);
+  const loadHistory = useCallback(() => {
+    api.conversations().then(setHistory, () => setHistory([]));
+  }, []);
+  // Another database chosen: its own history and favourites, and a fresh conversation.
+  const shownFor = useRef(connection);
+  useEffect(() => {
+    if (shownFor.current && shownFor.current !== connection) {
+      setTurns([]);
+      setConversationId(null);
+    }
+    shownFor.current = connection;
+    loadSaved();
+    loadHistory();
+  }, [connection, loadSaved, loadHistory]);
   useEffect(() => {
     api.health().then((h) => setCompany(h.company), () => setCompany(""));
   }, []);
@@ -45,6 +62,9 @@ function Chat() {
         const result = await askStream(body, (step) => update((turn) => ({ ...turn, steps: [...turn.steps, step] })));
         update((turn) => ({ ...turn, result }));
         setConversationId(result.conversation_id);
+        api.conversations().then(setHistory, () => undefined);
+        // The model writes the conversation's title in the background: pick it up a little later.
+        window.setTimeout(() => api.conversations().then(setHistory, () => undefined), 15000);
       } catch (error) {
         update((turn) => ({ ...turn, error: `La requête a échoué : ${error instanceof Error ? error.message : String(error)}` }));
       } finally {
@@ -85,7 +105,29 @@ function Chat() {
   };
 
   const save = (question: string) => {
-    api.addSaved(question).then(loadSaved, () => undefined);
+    api.addSaved(question).then(() => {
+      loadSaved();
+      setNotice("Ajoutée aux favoris (colonne de droite).");
+      window.setTimeout(() => setNotice(""), 4000);
+    }, () => undefined);
+  };
+
+  const open = async (id: string) => {
+    if (busy) return;
+    const conversation = await api.conversation(id);
+    setTurns(conversation.turns.map((t) => ({ id: t.id, question: t.question, steps: [], result: storedResult(id, t), error: null })));
+    setConversationId(id);
+  };
+
+  const rename = async (c: ConversationSummary) => {
+    const title = window.prompt("Nouveau titre", c.title)?.trim();
+    if (title) await api.renameConversation(c.id, title).then(loadHistory, () => undefined);
+  };
+
+  const remove = async (c: ConversationSummary) => {
+    if (!window.confirm(`Supprimer « ${c.title} » de l’historique ?`)) return;
+    await api.deleteConversation(c.id).then(loadHistory, () => undefined);
+    if (c.id === conversationId) { setTurns([]); setConversationId(null); }
   };
 
   return (
@@ -130,6 +172,7 @@ function Chat() {
           <div ref={endRef} />
         </div>
 
+        {notice && <p className="mx-8 mb-2 rounded-md bg-emerald-50 px-3 py-1.5 text-[12.5px] text-emerald-800">{notice}</p>}
         <form onSubmit={(e) => { e.preventDefault(); ask(input); }} className="sticky bottom-0 border-t border-line bg-paper/95 px-8 py-4 backdrop-blur">
           <div className="flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 shadow-sm focus-within:border-zinc-500">
             <input value={input} onChange={(e) => setInput(e.target.value)} disabled={busy}
@@ -143,8 +186,30 @@ function Chat() {
         </form>
       </section>
 
-      <aside className="hidden w-72 shrink-0 border-l border-line bg-white/40 px-5 py-6 xl:block">
-        <h3 className="text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Questions favorites</h3>
+      <aside className="sticky top-0 hidden h-screen w-72 shrink-0 overflow-auto border-l border-line bg-white/40 px-5 py-6 lg:block">
+        <div className="flex items-center">
+          <h3 className="text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Historique</h3>
+          <button type="button" disabled={busy} onClick={() => { setTurns([]); setConversationId(null); }}
+            className="ml-auto rounded-md border border-line bg-white px-2 py-0.5 text-[12px] text-zinc-700 hover:border-zinc-400 disabled:opacity-50">+ Nouvelle</button>
+        </div>
+        {history.length === 0 && <p className="mt-2 text-[12.5px] text-zinc-400">Vos conversations apparaîtront ici.</p>}
+        <ul className="mt-2 max-h-[55vh] space-y-0.5 overflow-auto">
+          {history.map((c) => (
+            <li key={c.id} className={cn("group flex items-start gap-1 rounded-md", c.id === conversationId && "bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.06)]")}>
+              <button type="button" disabled={busy} onClick={() => void open(c.id)}
+                className="min-w-0 flex-1 px-2 py-1.5 text-left hover:text-zinc-900 disabled:opacity-50">
+                <span className="block truncate text-[13px] text-zinc-800">{c.title || "Sans titre"}</span>
+                <span className="block text-[11px] text-zinc-400">{when(c.last_at)} · {c.turns} question{c.turns > 1 ? "s" : ""}</span>
+              </button>
+              <button type="button" title="Renommer" onClick={() => void rename(c)}
+                className="invisible mt-1.5 rounded px-1 text-[12px] text-zinc-400 group-hover:visible hover:text-zinc-800">✎</button>
+              <button type="button" title="Supprimer" onClick={() => void remove(c)}
+                className="invisible mt-1.5 rounded px-1 text-[12px] text-zinc-400 group-hover:visible hover:text-red-600">×</button>
+            </li>
+          ))}
+        </ul>
+        <h3 className="mt-6 text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Questions favorites</h3>
+        {saved.length === 0 && <p className="mt-2 text-[12.5px] text-zinc-400">« ☆ Ajouter aux favoris » sur une question pour la retrouver ici.</p>}
         <ul className="mt-3 space-y-1">
           {saved.map((s) => (
             <li key={s.id} className="group flex items-start gap-1">
@@ -161,4 +226,12 @@ function Chat() {
       </aside>
     </div>
   );
+}
+
+function when(iso: string): string {
+  const date = new Date(iso);
+  const days = Math.floor((Date.now() - date.getTime()) / 86_400_000);
+  if (days < 1 && date.getDate() === new Date().getDate()) return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  if (days < 7) return date.toLocaleDateString("fr-FR", { weekday: "long" });
+  return date.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
 }

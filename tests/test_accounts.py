@@ -235,3 +235,40 @@ def test_initial_admin_provisional_passwords_and_rules(appdb: AppDatabase) -> No
     again = accounts.get(admin.id)
     assert again is not None and again.is_admin and again.active and again.must_change
     assert accounts.login("admin", "admin") is not None
+
+
+def test_history_list_rename_delete_and_generated_title(appdb: AppDatabase) -> None:
+    from types import SimpleNamespace
+
+    from tally.agent.loop import Agent, AgentResult
+    from tally.llm.base import Completion
+
+    store = SqliteStore(appdb, "ventes")
+    with acting_as(Actor("alice")):
+        old = store.new_conversation()
+        store.add_turn(TurnRecord(conversation_id=old, question="CA par mois", status="answered",
+                                  display={"rows": [[1]], "chart": {"type": "kpi"}}))  # fmt: skip
+        empty = store.new_conversation()  # nothing asked yet: not listed
+        new = store.new_conversation()
+        store.add_turn(TurnRecord(conversation_id=new, question="Top clients", status="answered"))
+        assert [c["id"] for c in store.conversations()] == [new, old] and empty not in str(store.conversations())
+        assert store.turns(old)[0].display["chart"] == {"type": "kpi"}
+        assert store.rename(old, "  Chiffre   mensuel ") and store.conversations()[1]["title"] == "Chiffre mensuel"
+    with acting_as(Actor("bob")):
+        assert not store.rename(old, "pris") and not store.delete_conversation(old)
+    with acting_as(Actor("alice")):
+        assert store.delete_conversation(new) and [c["id"] for c in store.conversations()] == [old]
+
+        # The model names a conversation in the background; a bad reply keeps the question as the title.
+        def model(text: str) -> SimpleNamespace:
+            return SimpleNamespace(complete=lambda *a, **k: Completion(text=text, model="m"))
+
+        agent = SimpleNamespace(
+            _language=lambda: "fr", answer_llm=None, store=store, llm=model(' "Ventes mensuelles." ')
+        )
+        Agent._name_conversation(agent, AgentResult(conversation_id=old, question="CA par mois"))  # type: ignore[arg-type]
+        assert store.conversations()[0]["title"] == "Ventes mensuelles"
+        for bad in ("Titre\nAvec une seconde ligne", '{"action": "refuse"}'):
+            agent.llm = model(bad)
+            Agent._name_conversation(agent, AgentResult(conversation_id=old, question="CA par mois"))  # type: ignore[arg-type]
+            assert store.conversations()[0]["title"] == "Ventes mensuelles"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
@@ -43,11 +44,14 @@ from tally.agent.prompts import (
 from tally.agent.result_check import answer_issues, result_issues
 from tally.agent.store import AuditRecord, Store, TurnRecord
 from tally.llm.base import ChatModel, LLMError, Message
+from tally.logging_config import get_logger
 from tally.schema.catalog import Catalog
 from tally.schema.retrieval import RetrievedContext, SchemaRetriever
 from tally.sql.executor import Executor, QueryError, QueryResult
 from tally.sql.expand import expand_views
 from tally.sql.validator import SQLValidator, ValidationResult
+
+log = get_logger(__name__)
 
 Emit = Callable[[str, dict[str, Any]], None]
 POLICY_CODES = frozenset({"pii_via_star"})
@@ -143,6 +147,17 @@ class AgentResult:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+_DISPLAY_ROWS = 200
+
+
+def _display(result: AgentResult) -> dict[str, Any]:
+    data = result.to_dict()
+    data.pop("attempts", None)  # prompts and raw replies: in the trace, not in the history
+    if len(data["rows"]) > _DISPLAY_ROWS:
+        data["rows"], data["truncated"] = data["rows"][:_DISPLAY_ROWS], True
+    return data
 
 
 class Agent:
@@ -662,9 +677,13 @@ class Agent:
             resolved=dict(result.resolved),
             views=result.views,
             tables=[t for t in result.retrieval.get("tables", []) if isinstance(t, str)][:3],
+            display=_display(result),
         )
+        first = not self.store.turns(result.conversation_id)
         self.store.add_turn(turn)
         result.turn_id = turn.id
+        if first and hasattr(self.store, "set_title"):
+            threading.Thread(target=self._name_conversation, args=(result,), daemon=True).start()
         violations = [str(v.get("code")) for v in (result.validation or {}).get("violations", [])]
         if result.blocked and result.blocked.get("layer") in {"cost_guard", "database", "model"}:
             violations.append(str(result.blocked["layer"]))
@@ -683,6 +702,32 @@ class Agent:
                 conversation_id=result.conversation_id,
             )
         )
+
+    def _name_conversation(self, result: AgentResult) -> None:
+        """A short title for the history list, like a chat app, written by the model in the background; the
+        question itself stays the title if the model fails."""
+        french = self._language() == "fr"
+        instruction = (
+            "Résume cette question en un titre de 2 à 6 mots, en français, en reprenant ses mots et sans rien "
+            "ajouter (pas d'idée qu'elle ne contient pas). Réponds par le titre seul, sans guillemets ni point final."
+            if french
+            else "Summarise this question as a 2 to 6 word title, reusing its words and adding nothing. "
+            "Reply with the title only."
+        )
+        try:
+            completion = (self.answer_llm or self.llm).complete(
+                [
+                    {"role": "system", "content": instruction},
+                    {"role": "user", "content": result.asked or result.question},
+                ],
+                max_tokens=24,
+                temperature=0,
+            )
+            title = " ".join(completion.text.strip().strip("\"'«»").split())[:80].rstrip(".")
+            if title and "\n" not in completion.text.strip() and title[0] not in "{[<":
+                self.store.set_title(result.conversation_id, title)  # type: ignore[attr-defined]
+        except Exception as exc:
+            log.info("conversation.title_failed", error=str(exc)[:200])
 
 
 def _dimension_names(catalog: Catalog) -> set[str]:
