@@ -319,12 +319,16 @@ export type ExposedTable = { name: string; row_count: number; description: strin
   allowed: boolean; columns: ExposedColumn[] };
 export type TableChange = { allowed: boolean; pii: string[]; description?: string; synonyms?: string[]; notes?: string[];
   column_descriptions?: Record<string, string> };
-export type EditableSettings = { llm_model: string; llm_answer_model: string; ollama_num_ctx: number; ollama_num_gpu: number; statement_timeout_ms: number;
+export type EditableSettings = { llm_model: string; llm_answer_model: string; ollama_num_ctx: number; ollama_num_gpu: number; gpu_slots: number; gpu_max_waiting: number; statement_timeout_ms: number;
   max_rows: number; max_corrections: number; clarify_policy: "ask" | "assume"; session_hours: number };
+export type GpuCall = { id: number; model: string; host: string; status: string; error: string; wait_s: number; run_s: number | null };
+export type GpuQueueState = { slots: number; max_waiting: number; hosts: { host: string; running: number }[];
+  running: GpuCall[]; waiting: GpuCall[]; history: GpuCall[]; counts: Record<string, number> };
 export type BackupFile = { name: string; size: number; created_at: string };
 export type ServerSettings = { values: EditableSettings; defaults: EditableSettings; overridden: (keyof EditableSettings)[];
   provider: string; models: string[] | null;
-  loaded: { name: string; size: number; gpu_percent: number; context: number }[] | null; backups: BackupFile[];
+  loaded: { name: string; size: number; gpu_percent: number; context: number }[] | null;
+  queue: GpuQueueState | null; backups: BackupFile[];
   server: { cookie_secure: boolean; secret_key: string; cors_origins: string[] } };
 export type EvalItem = { id: string; category: string; question: string; expect?: "answer" | "clarify" | "block";
   gold_sql?: string; order_matters?: boolean; follow_up_of?: string | null; notes?: string; [key: string]: unknown };

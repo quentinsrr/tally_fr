@@ -157,6 +157,15 @@ class Settings(BaseSettings):
     """How long Ollama keeps the model loaded after a request (avoids reloading 9 GB between questions)."""
     ollama_timeout_seconds: float = 900.0
     """Per request; a 14B model on CPU can need minutes for a long prompt."""
+    ollama_hosts: str = ""
+    """Ollama instances, one per graphics card, comma-separated (e.g. http://127.0.0.1:11434,http://127.0.0.1:11435);
+    empty = ollama_base_url only. Every call takes a slot in the GPU queue (tally.llm.gpu_queue)."""
+    gpu_slots: int = 1
+    """Calls to the model at once per Ollama instance (raise with OLLAMA_NUM_PARALLEL; 0 = no limit, e.g. vLLM)."""
+    gpu_max_waiting: int = 50
+    """Questions waiting for the model beyond which a new one is refused with a clear message."""
+    gpu_max_wait_seconds: float = 900.0
+    """Wait for a slot beyond which a question gives up."""
     ollama_think: bool | None = None
     """Sent as `think` to reasoning models (qwen3, deepseek-r1); unset = not sent (models without thinking)."""
     openrouter_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))

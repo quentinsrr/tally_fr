@@ -13,6 +13,7 @@ from tally.config import DEFAULT_MODELS, LLMProviderKind, Settings
 from tally.llm.base import ChatModel, LLMError
 from tally.llm.budget import BudgetedModel, CallLedger, DiskCache, Throttle
 from tally.llm.fake import FakeModel
+from tally.llm.gpu_queue import gpu_queue
 from tally.llm.guards import ensure_free_models, ensure_paid_allowed
 from tally.llm.ollama import OllamaModel
 from tally.llm.openai_compat import OpenAICompatibleModel
@@ -51,6 +52,11 @@ def build_chat_model(
     if kind == "fake":
         return FakeModel(playbook() if playbook else {})
     if kind == "ollama":
+        gpu_queue().configure(
+            slots=settings.gpu_slots,
+            max_waiting=settings.gpu_max_waiting,
+            max_wait_seconds=settings.gpu_max_wait_seconds,
+        )
         return OllamaModel(
             model=name,
             base_url=settings.ollama_base_url,
@@ -59,6 +65,7 @@ def build_chat_model(
             timeout_seconds=settings.ollama_timeout_seconds,
             think=settings.ollama_think,
             num_gpu=settings.ollama_num_gpu,
+            hosts=[h.strip() for h in settings.ollama_hosts.split(",") if h.strip()],
         )
     base_url = {
         "openrouter": settings.openrouter_base_url,

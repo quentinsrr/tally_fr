@@ -18,6 +18,8 @@ const SECTIONS: { title: string; fields: FieldDef[] }[] = [
       { key: "llm_answer_model", label: "Modèle qui rédige la réponse", help: "Vide = le même que pour le SQL.", kind: "model" },
       { key: "ollama_num_ctx", label: "Contexte du modèle local", help: "En jetons. Plus grand = plus de mémoire vive ou vidéo.", kind: "number", unit: "jetons" },
       { key: "ollama_num_gpu", label: "Couches sur la carte graphique", help: "-1 = toutes celles qui tiennent (Ollama décide), 0 = processeur seul, N = N couches. Le choix de la carte se fait dans le service Ollama (docs/deploiement.md).", kind: "number", unit: "couches" },
+      { key: "gpu_slots", label: "Questions traitées en même temps", help: "Par instance d’Ollama (une par carte graphique, TALLY_OLLAMA_HOSTS). Les autres attendent leur tour. À monter avec OLLAMA_NUM_PARALLEL ; 0 = sans limite (vLLM).", kind: "number", unit: "par carte" },
+      { key: "gpu_max_waiting", label: "File d’attente au plus", help: "Au-delà, une nouvelle question est refusée avec un message clair au lieu d’attendre sans fin.", kind: "number", unit: "questions" },
     ],
   },
   {
@@ -158,6 +160,28 @@ export default function SettingsPage() {
                 </span>
               ))}
             </p>
+          )}
+          {state.queue && (
+            <div className="text-[12px] text-zinc-600">
+              <p>
+                File du modèle : {state.queue.waiting.length} en attente,{" "}
+                {state.queue.hosts.map((h) => `${h.host.replace(/^https?:\/\//, "")} ${h.running}/${state.queue!.slots || "∞"}`).join(" · ") || "aucune question encore"}
+                {(state.queue.counts.refused || state.queue.counts.timeout || state.queue.counts.memory) ? (
+                  <span className="text-amber-800">
+                    {" "}· refusées {state.queue.counts.refused ?? 0}, attente dépassée {state.queue.counts.timeout ?? 0}, mémoire GPU {state.queue.counts.memory ?? 0}
+                  </span>
+                ) : null}
+              </p>
+              {state.queue.history.length > 0 && (
+                <p>
+                  Derniers appels : attente médiane{" "}
+                  {[...state.queue.history].map((c) => c.wait_s).sort((a, b) => a - b)[Math.floor(state.queue.history.length / 2)].toFixed(1)} s,
+                  durée médiane{" "}
+                  {[...state.queue.history].map((c) => c.run_s ?? 0).sort((a, b) => a - b)[Math.floor(state.queue.history.length / 2)].toFixed(1)} s
+                  {" "}({state.queue.history.length} appels)
+                </p>
+              )}
+            </div>
           )}
           {state.provider === "ollama" && state.models === null && (
             <p className="text-[12px] text-amber-800">Ollama ne répond pas : la liste des modèles installés n’est pas disponible.</p>

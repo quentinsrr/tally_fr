@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from tally.llm.base import Completion, LLMError, LLMUnavailableError, Message
+from tally.llm.gpu_queue import gpu_queue
 
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 CHARS_PER_TOKEN = 3.0
@@ -94,6 +95,7 @@ class OllamaModel:
         timeout_seconds: Per request.
         think: Sent as ``think`` to reasoning models; None sends nothing.
         num_gpu: Layers on the graphics card (-1: Ollama decides, 0: CPU only).
+        hosts: Ollama instances to spread the calls over, one per graphics card (default: ``base_url``).
         transport: HTTP transport (tests).
 
     Raises:
@@ -110,6 +112,7 @@ class OllamaModel:
         timeout_seconds: float = 600.0,
         think: bool | None = None,
         num_gpu: int = -1,
+        hosts: Sequence[str] = (),
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         if not model:
@@ -120,6 +123,8 @@ class OllamaModel:
         self.keep_alive = keep_alive
         self.think = think
         self.num_gpu = num_gpu
+        self.hosts = [_base(h) for h in hosts] or [self.base_url]
+        """Instances to spread the calls over, one per graphics card (default: ``base_url``)."""
         self._timeout = timeout_seconds
         self._transport = transport
 
@@ -180,6 +185,7 @@ class OllamaModel:
         Raises:
             LLMError: The prompt does not fit the context window, or Ollama returned an error or nothing.
             LLMUnavailableError: Ollama is not reachable.
+            GpuQueueBusyError: Too many questions wait for the graphics card (see :mod:`tally.llm.gpu_queue`).
         """
         needed = estimate_tokens(messages) + max_tokens
         if needed > self.num_ctx:
@@ -187,18 +193,21 @@ class OllamaModel:
                 f"the prompt (~{needed - max_tokens} tokens) plus max_tokens ({max_tokens}) does not fit "
                 f"num_ctx={self.num_ctx}: raise TALLY_OLLAMA_NUM_CTX or lower TALLY_RETRIEVAL_TOP_TABLES"
             )
-        url = self.base_url + "/api/chat"
         body = self.body(messages, max_tokens=max_tokens, temperature=temperature)
-        try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                response = client.post(url, json=body)
-        except httpx.ConnectError as exc:
-            raise LLMUnavailableError(f"Ollama is not reachable at {url}; is `ollama serve` running?") from exc
-        except httpx.TimeoutException as exc:
-            raise LLMError(
-                f"Ollama did not answer within {self._timeout:.0f} s (a large model on CPU is slow); "
-                "raise TALLY_OLLAMA_TIMEOUT_SECONDS or use a smaller model"
-            ) from exc
+        with gpu_queue().slot(self.model, self.hosts) as call:
+            url = call.host + "/api/chat"
+            try:
+                with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+                    response = client.post(url, json=body)
+            except httpx.ConnectError as exc:
+                raise LLMUnavailableError(f"Ollama is not reachable at {url}; is `ollama serve` running?") from exc
+            except httpx.TimeoutException as exc:
+                raise LLMError(
+                    f"Ollama did not answer within {self._timeout:.0f} s (a large model on CPU is slow); "
+                    "raise TALLY_OLLAMA_TIMEOUT_SECONDS or use a smaller model"
+                ) from exc
+            if response.status_code >= 400:
+                call.note("error", response.text[:300])
         data: dict[str, Any] = response.json() if response.content else {}
         if response.status_code >= 400:
             message = str(data.get("error") or response.text)[:300]

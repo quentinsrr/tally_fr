@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import ValidationError
 
 from tally.api.auth import Admin
+from tally.llm.gpu_queue import gpu_queue
 from tally.llm.ollama import installed_models, loaded_models
 from tally.workspace.app_settings import describe
 from tally.workspace.backup import create_backup, list_backups
@@ -71,6 +72,7 @@ def _state(workspace: Workspace) -> dict[str, Any]:
         "provider": settings.llm_provider,
         "models": _models(workspace),
         "loaded": _loaded(workspace),
+        "queue": gpu_queue().state() if settings.llm_provider == "ollama" else None,
         "server": {
             "cookie_secure": settings.cookie_secure,
             "secret_key": "variable TALLY_SECRET_KEY" if settings.secret_key else "fichier instance/secret.key",

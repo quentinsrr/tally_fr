@@ -150,8 +150,8 @@ chaque modèle chargé la part tenue par la carte graphique (« 100 % carte grap
 
 - **Carte NVIDIA** : rien à faire, Ollama l'utilise par CUDA. Plusieurs cartes : choisir avec `CUDA_VISIBLE_DEVICES`
   dans le service, ou une instance d'Ollama par carte, chacune sur son port (`CUDA_VISIBLE_DEVICES=0
-  OLLAMA_HOST=127.0.0.1:11434`, `CUDA_VISIBLE_DEVICES=1 OLLAMA_HOST=127.0.0.1:11435`) et `TALLY_OLLAMA_BASE_URL` vers
-  l'une d'elles.
+  OLLAMA_HOST=127.0.0.1:11434`, `CUDA_VISIBLE_DEVICES=1 OLLAMA_HOST=127.0.0.1:11435`), listées dans
+  `TALLY_OLLAMA_HOSTS` (voir « File d'attente » ci-dessous).
 - **Puce graphique intégrée** (Intel Iris Xe, AMD Radeon intégrée) : par Vulkan, écartée par défaut. Avec le pilote
   Vulkan de Mesa (`mesa-vulkan-drivers`) :
 
@@ -169,6 +169,35 @@ chaque modèle chargé la part tenue par la carte graphique (« 100 % carte grap
   qui tiennent (défaut), 0 = processeur seul, N = N couches, par exemple pour laisser de la mémoire graphique à un autre
   programme. Une part sur le processeur dans Réglages signale un modèle ou un contexte trop gros pour la carte : baisser
   le contexte ou prendre un modèle plus petit.
+
+### File d'attente du modèle
+
+Tous les appels au modèle du serveur passent par une seule file d'attente : questions de tous les utilisateurs et de
+toutes les bases, évaluations, titres des conversations. Le module est `tally.llm.gpu_queue`, repris de MedFlow. La
+file ne laisse passer que `TALLY_GPU_SLOTS` appels à la fois **par instance d'Ollama** (1 par défaut), dans l'ordre
+d'arrivée. Plusieurs questions simultanées ne saturent donc jamais la mémoire de la carte. Pendant l'attente,
+l'utilisateur voit sa place dans la frise (« En attente du modèle : 1 question avant la vôtre »).
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `TALLY_OLLAMA_HOSTS` | vide (= `TALLY_OLLAMA_BASE_URL`) | instances d'Ollama, une par carte, séparées par des virgules |
+| `TALLY_GPU_SLOTS` | 1 | appels simultanés par instance ; 0 = sans limite (vLLM) |
+| `TALLY_GPU_MAX_WAITING` | 50 | au-delà, une nouvelle question est refusée avec un message clair |
+| `TALLY_GPU_MAX_WAIT_SECONDS` | 900 | au-delà, la question abandonne |
+
+- **Plusieurs cartes** : une instance d'Ollama par carte (voir ci-dessus), puis
+  `TALLY_OLLAMA_HOSTS=http://127.0.0.1:11434,http://127.0.0.1:11435`. Un appel prend la première instance libre de la
+  liste. Les appels d'une même question restent ainsi sur la même carte tant qu'elle est libre, ce qui permet à Ollama
+  de réutiliser le début du prompt déjà lu. Un appel qui ne peut pas partir ne bloque pas un appel suivant qui
+  pourrait partir sur une autre carte.
+- **Deux questions par carte** : `OLLAMA_NUM_PARALLEL=2` dans le service Ollama, **et** `TALLY_GPU_SLOTS=2`. Sinon,
+  la file sérialise les appels avant même qu'ils n'atteignent Ollama. Vérifier avec `ollama ps` que tout tient en
+  mémoire graphique : le contexte est alloué pour chaque séquence.
+- **vLLM** (serveur NVIDIA, beaucoup d'utilisateurs) : il regroupe lui-même les requêtes. Mettre `TALLY_GPU_SLOTS=0` et
+  passer par le provider `openai_compatible`.
+- **Suivi** : l'écran Réglages montre la file (en attente, occupation de chaque instance, attente et durée médianes)
+  et compte les refus, les attentes dépassées et les erreurs « mémoire GPU ». Le nombre de créneaux et la taille de
+  la file s'y règlent aussi, sans redémarrer.
 
 ## Liste de contrôle
 

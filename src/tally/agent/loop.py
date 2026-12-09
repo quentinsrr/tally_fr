@@ -52,6 +52,7 @@ from tally.agent.prompts import (
 from tally.agent.result_check import answer_issues, result_issues
 from tally.agent.store import AuditRecord, Store, TurnRecord
 from tally.llm.base import ChatModel, LLMError, Message
+from tally.llm.gpu_queue import listening
 from tally.logging_config import get_logger
 from tally.schema.catalog import Catalog
 from tally.schema.retrieval import RetrievedContext, SchemaRetriever
@@ -431,7 +432,7 @@ class Agent:
         if attempt_no:
             result.corrections += 1
         t0 = time.monotonic()
-        reply = self._call(result, messages, self.config.max_tokens)
+        reply = self._call(result, messages, self.config.max_tokens, sink=sink)
         messages.append({"role": "assistant", "content": reply})
         try:
             plan = parse_plan(reply)
@@ -666,7 +667,7 @@ class Agent:
         for attempt in range(self.config.answer_retries + 1):
             try:
                 answer = clean_answer(
-                    self._call(result, messages, self.config.answer_max_tokens, self.answer_llm or self.llm)
+                    self._call(result, messages, self.config.answer_max_tokens, self.answer_llm or self.llm, sink)
                 )
             except LLMError as exc:
                 answer, check = "", None
@@ -721,14 +722,20 @@ class Agent:
 
     # ---- helpers ----------------------------------------------------------------------------------------------
     def _call(
-        self, result: AgentResult, messages: list[Message], max_tokens: int, model: ChatModel | None = None
+        self,
+        result: AgentResult,
+        messages: list[Message],
+        max_tokens: int,
+        model: ChatModel | None = None,
+        sink: _Sink | None = None,
     ) -> str:
         t0 = time.monotonic()
         result.llm_calls += 1
         try:
-            completion = (model or self.llm).complete(
-                messages, max_tokens=max_tokens, temperature=self.config.temperature
-            )
+            with listening(sink.queued if sink is not None else None):
+                completion = (model or self.llm).complete(
+                    messages, max_tokens=max_tokens, temperature=self.config.temperature
+                )
         finally:
             result.llm_ms += (time.monotonic() - t0) * 1000
         if completion.model and completion.model not in result.served_models:
@@ -916,6 +923,12 @@ class _Sink:
         step = Step(kind=kind, title=translate_title(title, self.language), detail=detail or {}, ms=ms)
         self.result.steps.append(step)
         self.emit("step", asdict(step))
+
+    def queued(self, position: int) -> None:
+        """Show the place in the GPU queue while a model call waits (1 = next)."""
+        ahead = position - 1
+        title = "Waiting for the model: next in line" if ahead == 0 else f"Waiting for the model: {ahead} ahead"
+        self.step("queue", title, {"position": position})
 
     def emit(self, event: str, data: dict[str, Any]) -> None:
         if self._emit is not None:

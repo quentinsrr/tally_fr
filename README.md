@@ -44,7 +44,7 @@ Tout se règle dans l'application, sans toucher aux fichiers du serveur, par un 
 | Couche sémantique | éditeur YAML avec vérification contre la base, import/export, versions et restauration |
 | Évaluation | questions de test par base, lancement en arrière-plan, score et détail question par question |
 | Utilisateurs | comptes administrateur / utilisateur, accès par base, mots de passe provisoires |
-| Réglages | modèle, limites des requêtes, durée de session, sauvegardes |
+| Réglages | modèle, file d'attente du modèle (questions simultanées par carte graphique), limites des requêtes, durée de session, sauvegardes |
 
 Chacun ne voit que ses conversations ; le journal d'audit (question, SQL, résultat obtenu, durée, jamais les données)
 est visible des administrateurs.
