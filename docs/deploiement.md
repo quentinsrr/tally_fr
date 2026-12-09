@@ -13,6 +13,7 @@ L'API et l'interface n'écoutent que sur 127.0.0.1 : seul Caddy est joignable de
 ## 1. Prérequis
 
 - Linux, un compte système dédié (par exemple `tally`), sans droits d'administration.
+- Python : un environnement dédié (Python 3.12, dépendances de `uv.lock`). Si l'interpréteur n'est pas
   `~/micromamba/envs/text2sql/bin/python`, indiquer son chemin dans `TALLY_PYTHON`.
 - Node.js 20 ou plus, puis `cd web && npm ci`.
 - Ollama et le modèle (`ollama pull qwen2.5-coder:14b`), ou un autre fournisseur de modèle (voir `.env.example`).
@@ -135,6 +136,7 @@ Restaurer :
 ```bash
 ./tally.sh sauvegarder
 git pull
+# dépendances Python si uv.lock a changé, puis : cd web && npm ci
 ./tally.sh redemarrer          # l'interface est recompilée si son code a changé
 ```
 

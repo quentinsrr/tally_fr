@@ -46,6 +46,7 @@ port_pris() { ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN; }
 
 prerequis() {
   echo "Vérifications"
+  [[ -x "$PY" ]] || echec "environnement Python introuvable ($PY) : le créer (Python 3.12, dépendances de uv.lock) ou indiquer TALLY_PYTHON"
   [[ -f "$PROFIL" ]] || echec "profil introuvable : $PROFIL (copier .env.example en .env et le remplir)"
   ok "profil : ${PROFIL#"$RACINE"/}"
 
