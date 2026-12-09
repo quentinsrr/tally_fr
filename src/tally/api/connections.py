@@ -17,7 +17,7 @@ from tally.schema.semantic import parse_semantic_layer
 from tally.services import introspect_schema, layer_problems
 from tally.workspace.accounts import User
 from tally.workspace.appdb import DEFAULT_PORTS, Connection
-from tally.workspace.layer_edit import all_tables_layer, apply_exposure, exposure
+from tally.workspace.layer_edit import all_tables_layer, apply_exposure, apply_vocabulary, exposure, vocabulary
 from tally.workspace.registry import Workspace, connection_layer, connection_settings
 
 
@@ -209,7 +209,59 @@ def connection_routes() -> APIRouter:
             return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
         return _check_and_save(workspace, connection, text, force=False, author=_name(admin), source="tables")
 
+    @router.get("/{connection_id}/vocabulary")
+    def get_vocabulary(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
+        """Rules, synonyms, metrics, semantic views and joins of the layer, for the forms of the web UI."""
+        connection = _existing(_workspace(request), connection_id)
+        return vocabulary(connection_layer(connection))
+
+    @router.put("/{connection_id}/vocabulary")
+    def put_vocabulary(request: Request, admin: Admin, connection_id: str, body: Vocabulary) -> dict[str, Any]:
+        """Replace the parts given (checked against the database like any layer change, kept as a version)."""
+        workspace = _workspace(request)
+        connection = _existing(workspace, connection_id)
+        try:
+            text = apply_vocabulary(connection.layer_yaml, body.model_dump())
+        except (yaml.YAMLError, ValidationError, ValueError) as exc:
+            return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
+        return _check_and_save(workspace, connection, text, force=False, author=_name(admin), source="rules")
+
     return router
+
+
+_Text = Annotated[str, Field(max_length=2000)]
+_Words = Annotated[list[Annotated[str, Field(max_length=120)]], Field(max_length=100)]
+
+
+class SynonymIn(BaseModel):
+    term: Annotated[str, Field(max_length=120)]
+    words: _Words
+
+
+class MetricIn(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    description: _Text
+    synonyms: _Words = Field(default_factory=list)
+    view: str = ""
+    sql: Annotated[str, Field(min_length=1, max_length=4000)]
+
+
+class ViewIn(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    description: _Text
+    synonyms: _Words = Field(default_factory=list)
+    notes: Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=50)] = Field(default_factory=list)
+    columns: dict[str, Annotated[str, Field(max_length=1000)]] = Field(default_factory=dict)
+    sql: Annotated[str, Field(min_length=1, max_length=20000)]
+
+
+class Vocabulary(BaseModel):
+    description: _Text | None = None
+    rules: Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=100)] | None = None
+    synonyms: Annotated[list[SynonymIn], Field(max_length=500)] | None = None
+    metrics: Annotated[list[MetricIn], Field(max_length=200)] | None = None
+    semantic_views: Annotated[list[ViewIn], Field(max_length=100)] | None = None
+    joins: Annotated[list[tuple[str, str]], Field(max_length=500)] | None = None
 
 
 class TableExposure(BaseModel):

@@ -38,7 +38,8 @@ Tout se règle dans l'application, sans toucher aux fichiers du serveur, par un 
 | Écran | Rôle |
 |---|---|
 | Bases de données | ajouter, modifier, tester des connexions Oracle ou PostgreSQL (alerte si le compte peut écrire), plusieurs schémas par base |
-| Tables | exposer ou masquer des tables, marquer les colonnes de données personnelles, décrire tables et colonnes, ajouter des notes pour l'IA |
+| Tables | exposer ou masquer des tables, marquer les colonnes de données personnelles, décrire tables et colonnes, ajouter des notes pour l'IA (bouton « Décrire et annoter ») |
+| Règles et vocabulaire | règles métier, synonymes, indicateurs, vues sémantiques (avec leurs notes) et jointures, avec des boutons Ajouter / Supprimer, sans écrire de YAML |
 | Couche sémantique | éditeur YAML avec vérification contre la base, import/export, versions et restauration |
 | Évaluation | questions de test par base, lancement en arrière-plan, score et détail question par question |
 | Utilisateurs | comptes administrateur / utilisateur, accès par base, mots de passe provisoires |

@@ -171,3 +171,69 @@ def test_table_notes_reach_the_model_prompt() -> None:
     prompt = render_context(catalog, RetrievedContext(tables=["customers"], views=[], metrics=[], joins=[]))
     assert "  NOTE: Toujours exclure is_test_account = 1." in prompt
     assert "Code pays ISO 3166-1" in prompt
+
+
+VIEW_LAYER = """\
+version: 1
+rules: [Old rule]
+semantic_views:
+  paid:
+    description: Paid orders.
+    columns: {order_id: Order}
+    sql: SELECT id AS order_id FROM orders WHERE status = 'PAID'
+tables:
+  customers: {description: People who buy.}
+"""
+
+
+def test_vocabulary_round_trip_keeps_tables_and_reaches_the_prompt() -> None:
+    from tally.schema.catalog import Catalog, TableInfo
+    from tally.schema.retrieval import RetrievedContext, render_context
+    from tally.workspace.layer_edit import apply_vocabulary, vocabulary
+
+    current = vocabulary(parse_semantic_layer(VIEW_LAYER))
+    assert current["rules"] == ["Old rule"] and current["semantic_views"][0]["name"] == "paid"
+    view = {**current["semantic_views"][0], "notes": [" Une ligne  = une commande payée. ", ""],
+            "sql": "SELECT id AS order_id\nFROM orders\nWHERE status = 'PAID'"}  # fmt: skip
+    text = apply_vocabulary(
+        VIEW_LAYER,
+        {
+            "rules": ["Le CA ne compte que les commandes payées.", " "],
+            "synonyms": [{"term": "revenue", "words": ["CA", "ventes"]}, {"term": "", "words": ["x"]}],
+            "metrics": [{"name": "ca", "description": "Chiffre d'affaires", "synonyms": [], "view": "paid",
+                         "sql": "COUNT(*)"}],
+            "semantic_views": [view],
+            "joins": [["orders.customer_id", "customers.id"]],
+        },
+    )  # fmt: skip
+    assert "sql: |" in text  # multi-line SQL stays readable
+    layer = parse_semantic_layer(text)
+    assert layer.rules == ["Le CA ne compte que les commandes payées."]
+    assert layer.synonyms == {"revenue": ["CA", "ventes"]}
+    assert layer.metrics["ca"].view == "paid" and layer.joins == [("orders.customer_id", "customers.id")]
+    assert layer.semantic_views["paid"].notes == ["Une ligne = une commande payée."]
+    assert layer.tables["customers"].description == "People who buy."  # untouched
+    assert parse_semantic_layer(apply_vocabulary(text, {"rules": []})).rules == []
+    assert parse_semantic_layer(apply_vocabulary(text, {"rules": None})).rules  # None = unchanged
+    with pytest.raises(ValueError):
+        apply_vocabulary(text, {"metrics": [{"name": "bad name", "description": "", "synonyms": [], "sql": "1"}]})
+
+    paid = TableInfo("paid", [], description="Paid orders.", notes=layer.semantic_views["paid"].notes)
+    catalog = Catalog(tables={}, views={"paid": paid}, layer=layer)
+    prompt = render_context(catalog, RetrievedContext(tables=[], views=["paid"], metrics=[], joins=[]))
+    assert "  NOTE: Une ligne = une commande payée." in prompt
+
+
+@pytest.mark.db
+def test_vocabulary_screen_saves_a_checked_version(client: TestClient) -> None:
+    base = "/api/connections/lumora"
+    current = client.get(f"{base}/vocabulary").json()
+    assert current["metrics"] and current["semantic_views"] and current["rules"]
+    saved = client.put(f"{base}/vocabulary", json={"rules": [*current["rules"], "Une règle ajoutée."]}).json()
+    assert saved == {"ok": True, "saved": True, "problems": []}
+    assert client.get(f"{base}/vocabulary").json()["rules"][-1] == "Une règle ajoutée."
+    assert client.get(f"{base}/layer/versions").json()["versions"][0]["source"] == "rules"
+    # Checked against the database like any change: a join on an unknown column is refused.
+    refused = client.put(f"{base}/vocabulary", json={"joins": [["orders.nope", "customers.id"]]}).json()
+    assert refused["saved"] is False and refused["problems"]
+    assert len(parse_semantic_layer(client.get(f"{base}/layer").json()["yaml"]).metrics) == len(current["metrics"])

@@ -12,7 +12,7 @@ const BUTTON = "rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[13p
 
 function sourceLabel(source: string): string {
   if (source.startsWith("restore:")) return `restauration de la version ${source.slice(8)}`;
-  return { editor: "éditeur", import: "import de fichier", tables: "écran Tables", initial: "état initial" }[source] ?? source;
+  return { editor: "éditeur", import: "import de fichier", tables: "écran Tables", rules: "écran Règles et vocabulaire", initial: "état initial" }[source] ?? source;
 }
 
 function when(iso: string): string {

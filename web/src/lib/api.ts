@@ -319,6 +319,14 @@ export type EvalRun = { id: number; status: "running" | "done" | "failed" | "can
   started_at: string; finished_at: string | null; model: string; total: number; done: number; error: string;
   summary: EvalSummary | null; items?: EvalRecord[] };
 export type LayerVersion = { id: number; author: string; source: string; created_at: string; size: number; lines: number };
+export type Vocabulary = {
+  description: string;
+  rules: string[];
+  synonyms: { term: string; words: string[] }[];
+  metrics: { name: string; description: string; synonyms: string[]; view: string; sql: string }[];
+  semantic_views: { name: string; description: string; synonyms: string[]; notes: string[]; columns: Record<string, string>; sql: string }[];
+  joins: [string, string][];
+};
 export type LayerSave = { ok: boolean; saved: boolean; problems: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
 
@@ -354,6 +362,8 @@ export const api = {
   tables: (id: string) => json<{ tables: ExposedTable[] }>(`/api/connections/${id}/tables`),
   saveTables: (id: string, tables: Record<string, TableChange>) =>
     json<LayerSave>(`/api/connections/${id}/tables`, send("PUT", { tables })),
+  vocabulary: (id: string) => json<Vocabulary>(`/api/connections/${id}/vocabulary`),
+  saveVocabulary: (id: string, body: Partial<Vocabulary>) => json<LayerSave>(`/api/connections/${id}/vocabulary`, send("PUT", body)),
   evalItems: (id: string) => json<{ items: EvalItem[] }>(`/api/connections/${id}/eval/items`),
   saveEvalItems: (id: string, items: EvalItem[]) => json<{ items: EvalItem[] }>(`/api/connections/${id}/eval/items`, send("PUT", { items })),
   importEvalItems: (id: string, yaml: string) => json<{ items: EvalItem[] }>(`/api/connections/${id}/eval/import`, send("POST", { yaml })),

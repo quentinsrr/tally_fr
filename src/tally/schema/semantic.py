@@ -43,6 +43,7 @@ class TableMeta(_Strict):
 class SemanticView(_Strict):
     description: str
     synonyms: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
     columns: dict[str, str] = Field(default_factory=dict)
     sql: str
 

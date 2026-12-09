@@ -1,5 +1,6 @@
 """Changes made from the web UI to a connection's semantic layer: which tables are exposed, which columns hold
-personal data, and the descriptions and synonyms the model reads. The layer stays a YAML document (exportable,
+personal data, the descriptions, synonyms and notes the model reads, and the rules, vocabulary, metrics, views and
+joins of the whole layer. The layer stays a YAML document (exportable,
 importable); editing it here rewrites it without comments.
 """
 
@@ -113,7 +114,7 @@ def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
         data["tables"] = tables
     else:
         data.pop("tables", None)
-    text = yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=110)
+    text = _dump(data)
     parse_semantic_layer(text)  # still a valid layer
     return text
 
@@ -124,3 +125,112 @@ def _set_text(entry: dict[str, Any], key: str, value: str) -> None:
         entry[key] = value
     else:
         entry.pop(key, None)
+
+
+# ---- rules and vocabulary (the "Règles et vocabulaire" screen) ----------------------------------------------------
+VOCABULARY_KEYS = ("description", "rules", "synonyms", "metrics", "semantic_views", "joins")
+
+
+def vocabulary(layer: SemanticLayer) -> dict[str, Any]:
+    """The parts of the layer that are not about one table, as plain lists for forms."""
+    return {
+        "description": layer.description,
+        "rules": list(layer.rules),
+        "synonyms": [{"term": term, "words": list(words)} for term, words in layer.synonyms.items()],
+        "metrics": [
+            {
+                "name": name,
+                "description": m.description,
+                "synonyms": list(m.synonyms),
+                "view": m.view or "",
+                "sql": m.sql,
+            }
+            for name, m in layer.metrics.items()
+        ],
+        "semantic_views": [
+            {
+                "name": name,
+                "description": v.description,
+                "synonyms": list(v.synonyms),
+                "notes": list(v.notes),
+                "columns": dict(v.columns),
+                "sql": v.sql,
+            }
+            for name, v in layer.semantic_views.items()
+        ],
+        "joins": [list(pair) for pair in layer.joins],
+    }
+
+
+def apply_vocabulary(layer_yaml: str, change: dict[str, Any]) -> str:
+    """Replace the parts given in `change` (same shape as `vocabulary`; a missing or None key is left alone; an empty
+    value removes the part), keeping everything else in the layer."""
+    data: dict[str, Any] = (yaml.safe_load(layer_yaml) if layer_yaml.strip() else None) or {"version": 1}
+    values: dict[str, Any] = {}
+    if change.get("description") is not None:
+        values["description"] = " ".join(change["description"].split())
+    if change.get("rules") is not None:
+        values["rules"] = _clean(change["rules"])
+    if change.get("synonyms") is not None:
+        values["synonyms"] = {
+            s["term"].strip(): _clean(s["words"])
+            for s in change["synonyms"]
+            if s["term"].strip() and _clean(s["words"])
+        }
+    if change.get("metrics") is not None:
+        values["metrics"] = {
+            _name(m["name"]): _drop_empty({"description": " ".join(m["description"].split()),
+                                           "synonyms": _clean(m["synonyms"]), "view": m.get("view") or None,
+                                           "sql": m["sql"].strip()})
+            for m in change["metrics"]
+        }  # fmt: skip
+    if change.get("semantic_views") is not None:
+        values["semantic_views"] = {
+            _name(v["name"]): _drop_empty({"description": " ".join(v["description"].split()),
+                                           "synonyms": _clean(v["synonyms"]), "notes": _clean(v["notes"]),
+                                           "columns": {k.strip(): " ".join(d.split())
+                                                       for k, d in v["columns"].items() if k.strip()},
+                                           "sql": v["sql"].strip() + "\n"})
+            for v in change["semantic_views"]
+        }  # fmt: skip
+    if change.get("joins") is not None:
+        values["joins"] = [[a.strip(), b.strip()] for a, b in change["joins"] if a.strip() and b.strip()]
+    for key, value in values.items():
+        if value:
+            data[key] = value
+        else:
+            data.pop(key, None)
+    text = _dump(data)
+    parse_semantic_layer(text)  # still a valid layer (unknown view of a metric, bad names... raise here)
+    return text
+
+
+def _clean(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(" ".join(s.split()) for s in items if s.strip()))
+
+
+def _name(name: str) -> str:
+    name = name.strip()
+    if not name.replace("_", "").isalnum():
+        raise ValueError(f"name {name!r}: letters, digits and _ only")
+    return name
+
+
+def _drop_empty(entry: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in entry.items() if v or k in ("description", "sql")}
+
+
+class _Dumper(yaml.SafeDumper):
+    pass
+
+
+def _str(dumper: yaml.SafeDumper, value: str) -> yaml.Node:
+    style = "|" if "\n" in value.strip("\n") else None  # SQL stays readable in the YAML editor
+    return dumper.represent_scalar("tag:yaml.org,2002:str", value, style=style)
+
+
+_Dumper.add_representer(str, _str)
+
+
+def _dump(data: dict[str, Any]) -> str:
+    return yaml.dump(data, Dumper=_Dumper, allow_unicode=True, sort_keys=False, width=110)

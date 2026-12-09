@@ -115,12 +115,14 @@ export default function TablesPage() {
         <Link href="/bases" className="text-[12px] text-zinc-500 hover:text-zinc-800">← Bases de données</Link>
         <div className="mt-1 flex items-baseline gap-3">
           <h1 className="text-[17px] font-semibold tracking-tight">Tables de « {name} »</h1>
+          <Link href={`/bases/${id}/regles`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">Règles et vocabulaire</Link>
           <Link href={`/bases/${id}/couche`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">Couche sémantique complète (YAML, versions)</Link>
         </div>
         <p className="max-w-3xl text-[12.5px] text-zinc-500">
           Décochez une table pour la retirer des questions. Cochez « donnée personnelle » sur une colonne pour que toute requête
-          qui la lit soit refusée. Dépliez une table pour la décrire : description, synonymes (les mots des utilisateurs) et
-          sens des colonnes aident le modèle à choisir les bonnes tables. Les colonnes sur lesquelles le compte n’a pas de droit SELECT n’apparaissent pas : elles sont
+          qui la lit soit refusée. « Décrire et annoter » ouvre la description, les synonymes (les mots des utilisateurs), les
+          notes pour l’IA et le sens de chaque colonne : c’est ce qui aide le plus le modèle à écrire le bon SQL. Règles
+          métier, vocabulaire, indicateurs, vues et jointures : écran « Règles et vocabulaire ». Les colonnes sur lesquelles le compte n’a pas de droit SELECT n’apparaissent pas : elles sont
           déjà inaccessibles.
         </p>
       </header>
@@ -162,7 +164,11 @@ export default function TablesPage() {
                     </button>
                     {pii > 0 && <span className="rounded bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700">{pii} perso.</span>}
                     {suspect > 0 && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">{suspect} à vérifier</span>}
-                    <span className="text-[11px] text-zinc-400">{open === t.name ? "▲" : "▼"}</span>
+                    {d && d.notes.trim() && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-800">{d.notes.split("\n").filter((l) => l.trim()).length} note(s)</span>}
+                    <button type="button" onClick={() => setOpen(open === t.name ? null : t.name)}
+                      className="rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:border-zinc-500">
+                      {open === t.name ? "Fermer" : "Décrire et annoter"}
+                    </button>
                   </div>
                   {open === t.name && d && (
                     <div className="grid gap-2 border-t border-line bg-zinc-50/60 px-4 py-3 pl-11 text-[12.5px] md:grid-cols-2">
@@ -174,7 +180,7 @@ export default function TablesPage() {
                       </label>
                       <label className="grid gap-1">
                         <span className="text-zinc-500">Synonymes (séparés par des virgules)</span>
-                        <input value={d.synonyms} placeholder="séjours, hospitalisations, passages"
+                        <input value={d.synonyms} placeholder="clients, acheteurs, comptes"
                           onChange={(e) => edit(t.name, { synonyms: e.target.value })}
                           className="rounded-md border border-zinc-300 bg-white px-2 py-1" />
                       </label>

@@ -134,6 +134,7 @@ export default function DatabasesPage() {
                 <td className="px-3 py-2 text-[12.5px]">{c.has_layer ? "oui" : <span className="text-amber-700">pas encore</span>}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   <Link href={`/bases/${c.id}`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Tables</Link>
+                  <Link href={`/bases/${c.id}/regles`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Règles et vocabulaire</Link>
                   <Link href={`/bases/${c.id}/couche`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Couche sémantique</Link>
                   <Link href={`/bases/${c.id}/evaluation`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Évaluation</Link>
                   <button type="button" onClick={() => open(c)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Modifier</button>

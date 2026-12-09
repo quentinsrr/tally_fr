@@ -230,6 +230,7 @@ def introspect(
             ],
             description=view.description,
             synonyms=list(view.synonyms),
+            notes=list(view.notes),
             is_view=True,
             sql=view.sql.strip(),
         )

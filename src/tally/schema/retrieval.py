@@ -331,6 +331,7 @@ def render_context(catalog: Catalog, context: RetrievedContext) -> str:
         for name in context.views:
             view = catalog.views[name]
             out.append(f"{name} -- {view.description}")
+            out.extend(f"  NOTE: {note}" for note in view.notes)
             out.extend(_column_line(c.name, c.type, desc=c.description, samples=c.samples) for c in view.columns)
         out.append("")
     out.append("### Tables")
