@@ -58,9 +58,9 @@ export function TurnView({ turn, onClarify, onSave, busy }: Props) {
           )}
         </div>
         {r?.status === "answered" && (
-          <button type="button" onClick={() => onSave(r.question)} title="Enregistrer dans les questions"
+          <button type="button" onClick={() => onSave(r.question)} title="Facultatif : garder cette question dans vos favoris (page d’accueil) pour la reposer en un clic"
             className="flex items-center gap-1 rounded-md px-2 py-1 text-[12px] text-zinc-500 hover:bg-white hover:text-zinc-800">
-            <StarIcon width={14} height={14} /> Enregistrer
+            <StarIcon width={14} height={14} /> Ajouter aux favoris
           </button>
         )}
       </div>

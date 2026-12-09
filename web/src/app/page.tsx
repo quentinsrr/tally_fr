@@ -144,7 +144,7 @@ function Chat() {
       </section>
 
       <aside className="hidden w-72 shrink-0 border-l border-line bg-white/40 px-5 py-6 xl:block">
-        <h3 className="text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Questions enregistrées</h3>
+        <h3 className="text-[12px] font-semibold tracking-wider text-zinc-500 uppercase">Questions favorites</h3>
         <ul className="mt-3 space-y-1">
           {saved.map((s) => (
             <li key={s.id} className="group flex items-start gap-1">
