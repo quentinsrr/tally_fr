@@ -1,6 +1,7 @@
 """The agent loop, from the question to a checked answer.
 
-The agent loop: clarify -> retrieve -> plan and write SQL -> expand semantic views -> validate -> cost guard ->
+The agent loop, a LangGraph state graph: clarify -> retrieve -> validated examples -> plan and write SQL ->
+expand semantic views -> validate -> cost guard ->
 execute read-only -> self-correct on errors or empty results (bounded) -> chart -> answer -> number check.
 
 Each stage emits a step event, which the API streams to the browser as server-sent events.
@@ -15,7 +16,11 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
+
+from langchain_core.documents import Document
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
 
 from tally.agent.answer_check import AnswerCheck, check_answer, template_answer
 from tally.agent.chart import recommend_chart
@@ -26,6 +31,7 @@ from tally.agent.clarify import (
     match_option,
     pending_ambiguities,
 )
+from tally.agent.examples import ExampleRetriever, ExampleSource, examples_text
 from tally.agent.i18n import translate_title
 from tally.agent.prompts import (
     ANSWER_SYSTEM,
@@ -183,6 +189,7 @@ class Agent:
         store: Conversations and audit log.
         config: Knobs of the loop.
         answer_llm: Model that writes the answer (default: ``llm``).
+        example_source: Validated examples of the database, shown to the model (see :mod:`tally.agent.examples`).
     """
 
     def __init__(
@@ -196,6 +203,7 @@ class Agent:
         store: Store,
         config: AgentConfig,
         answer_llm: ChatModel | None = None,
+        example_source: ExampleSource | None = None,
     ) -> None:
         self.catalog = catalog
         self.retriever = retriever
@@ -206,8 +214,11 @@ class Agent:
         """Optional model for the answer step only (None = the SQL model)."""
         self.store = store
         self.config = config
+        self.example_source = example_source
+        """Validated examples of the database (None = no examples step)."""
         self.views = {name: view.sql for name, view in catalog.views.items()} if config.semantic_layer else {}
         self.dimensions = _dimension_names(catalog)
+        self.graph = self._build_graph()
 
     # ---- public ---------------------------------------------------------------------------------------------
     def run(
@@ -286,35 +297,98 @@ class Agent:
             resolved[pending_id] = value
             result.question = last.question
 
-    def _run(self, result: AgentResult, sink: _Sink, answered: list[TurnRecord], resolved: dict[str, str]) -> None:
-        cfg = self.config
-        layer = self.catalog.layer
-        history_texts = [t.question for t in answered]
+    def _build_graph(self) -> CompiledStateGraph[_State, None, _State, _State]:
+        """Wire the stages as a LangGraph state graph.
 
+        ``clarify → retrieve → examples → prompt → generate ⇄ check → chart → answer``; ``generate`` and
+        ``check`` loop back while the correction budget lasts, then ``give_up`` reports the failure. Refusals,
+        clarifications and blocks end the graph early. The nodes share one :class:`AgentResult`, filled in place.
+        """
+        graph = StateGraph(_State)
+        graph.add_node("clarify", self._node_clarify)
+        graph.add_node("retrieve", self._node_retrieve)
+        graph.add_node("examples", self._node_examples)
+        graph.add_node("prompt", self._node_prompt)
+        graph.add_node("generate", self._node_generate)
+        graph.add_node("check", self._node_check)
+        graph.add_node("give_up", self._node_give_up)
+        graph.add_node("chart", self._node_chart)
+        graph.add_node("answer", self._node_answer)
+        graph.add_edge(START, "clarify")
+        graph.add_conditional_edges("clarify", _route, {"next": "retrieve", "end": END})
+        graph.add_edge("retrieve", "examples")
+        graph.add_edge("examples", "prompt")
+        graph.add_edge("prompt", "generate")
+        graph.add_conditional_edges(
+            "generate", _route, {"sql": "check", "retry": "generate", "give_up": "give_up", "end": END}
+        )
+        graph.add_conditional_edges(
+            "check", _route, {"ok": "chart", "retry": "generate", "give_up": "give_up", "end": END}
+        )
+        graph.add_edge("give_up", END)
+        graph.add_edge("chart", "answer")
+        graph.add_edge("answer", END)
+        return graph.compile()
+
+    def _run(self, result: AgentResult, sink: _Sink, answered: list[TurnRecord], resolved: dict[str, str]) -> None:
+        state: _State = {
+            "result": result,
+            "sink": sink,
+            "answered": answered,
+            "resolved": resolved,
+            "messages": [],
+            "attempt_no": 0,
+            "empty_retry_used": False,
+            "last_error": "",
+        }
+        self.graph.invoke(state, {"recursion_limit": 20 + 4 * self.config.max_corrections})
+
+    # ---- graph nodes ------------------------------------------------------------------------------------------
+    def _node_clarify(self, state: _State) -> dict[str, Any]:
+        cfg, layer, result = self.config, self.catalog.layer, state["result"]
         if cfg.semantic_layer and layer.ambiguities:
-            pending = pending_ambiguities(result.question, layer, history=history_texts, resolved=resolved)
+            history_texts = [t.question for t in state["answered"]]
+            pending = pending_ambiguities(result.question, layer, history=history_texts, resolved=state["resolved"])
             if pending and cfg.clarify_policy == "ask":
                 clarify = PendingClarification(pending[0])
                 result.status = "clarification"
                 result.clarification = clarify.to_dict()
-                sink.step("clarification", clarify.ambiguity.question, result.clarification)
-                return
+                state["sink"].step("clarification", clarify.ambiguity.question, result.clarification)
+                return {"route": "end"}
             if pending:
                 chosen, notes = assumed_defaults(pending)
-                resolved.update(chosen)
+                state["resolved"].update(chosen)
                 result.assumptions.extend(notes)
+        return {"route": "next"}
 
-        # Retrieval: the question, plus the previous question for follow-ups ("now by month").
+    def _node_retrieve(self, state: _State) -> dict[str, Any]:
+        # The question, plus the previous question for follow-ups ("now by month").
+        result, answered = state["result"], state["answered"]
         t0 = time.monotonic()
         query = result.question
         extra: list[str] = []
         if answered:
             query = f"{result.question} {answered[-1].question}"
             extra = [*answered[-1].views, *answered[-1].tables]
-        context = self.retriever.retrieve(query, extra_tables=extra, full=cfg.retrieval_mode == "full")
+        context = self.retriever.retrieve(query, extra_tables=extra, full=self.config.retrieval_mode == "full")
         result.retrieval = context.summary()
-        sink.step("retrieval", self._retrieval_title(context), result.retrieval, t0)
+        state["sink"].step("retrieval", self._retrieval_title(context), result.retrieval, t0)
+        return {"context": context}
 
+    def _node_examples(self, state: _State) -> dict[str, Any]:
+        if self.example_source is None:
+            return {"examples": []}
+        t0 = time.monotonic()
+        result = state["result"]
+        retriever = ExampleRetriever(examples=list(self.example_source()))
+        documents = retriever.invoke(result.question)
+        if documents:
+            detail = {"examples": [{"question": d.page_content, **d.metadata} for d in documents]}
+            state["sink"].step("examples", f"{len(documents)} validated examples", detail, t0)
+        return {"examples": documents}
+
+    def _node_prompt(self, state: _State) -> dict[str, Any]:
+        cfg, layer, result = self.config, self.catalog.layer, state["result"]
         history = [
             TurnContext(
                 question=t.question,
@@ -324,7 +398,7 @@ class Agent:
                 row_count=t.row_count,
                 answer=t.answer,
             )
-            for t in answered[-cfg.history_turns :]
+            for t in state["answered"][-cfg.history_turns :]
         ]
         messages: list[Message] = [
             {"role": "system", "content": generate_system(self.validator.dialect)},
@@ -332,88 +406,107 @@ class Agent:
                 "role": "user",
                 "content": generation_user_message(
                     question=result.question,
-                    schema_text=context.text,
+                    schema_text=state["context"].text,
                     today=cfg.today,
                     first_date=layer.reporting.first_data_date if cfg.semantic_layer else None,
                     last_date=layer.reporting.last_data_date if cfg.semantic_layer else None,
                     history=history,
-                    clarifications=[*clarified_texts(layer, resolved), *result.assumptions],
+                    clarifications=[*clarified_texts(layer, state["resolved"]), *result.assumptions],
+                    examples=examples_text(state.get("examples", [])),
                 ),
             },
         ]
-        sink.prompts["generation"] = messages
-        query_result = self._generate_and_run(result, sink, messages)
-        if query_result is None:
-            return
-        chart = recommend_chart(result.columns, result.column_types, result.rows)
-        result.chart = chart.to_dict()
-        sink.step("chart", f"Chart: {chart.type}", {"type": chart.type, "reason": chart.reason})
-        if cfg.generate_answer:
-            self._answer(result, sink, query_result)
-        result.status = "answered"
+        state["sink"].prompts["generation"] = messages
+        return {"messages": messages}
 
-    def _generate_and_run(self, result: AgentResult, sink: _Sink, messages: list[Message]) -> QueryResult | None:
-        cfg = self.config
-        empty_retry_used = False
-        last_error = ""
-        for attempt_no in range(cfg.max_corrections + 1):
-            if attempt_no:
-                result.corrections += 1
-            t0 = time.monotonic()
-            reply = self._call(result, messages, cfg.max_tokens)
-            messages.append({"role": "assistant", "content": reply})
-            try:
-                plan = parse_plan(reply)
-            except ReplyParseError as exc:
-                last_error = f"the reply could not be parsed ({exc})"
-                result.attempts.append(Attempt(sql="", stage="parse", error=str(exc)))
-                sink.step("correction", "The model's reply was not valid JSON; asking again", {"error": str(exc)}, t0)
-                messages.append({"role": "user", "content": correction_message(f"{exc}. Reply with the JSON object.")})
-                continue
-            if plan.action == "refuse":
-                result.status = "refused"
-                result.attempts.append(Attempt(sql="", stage="refused", error=plan.refusal))
-                result.blocked = {"layer": "model", "reasons": [plan.refusal or "the model declined the request"]}
-                sink.step("blocked", "The model declined the request", result.blocked, t0)
-                return None
-            if plan.action == "clarify":
-                result.status = "clarification"
-                result.attempts.append(Attempt(sql="", stage="clarify"))
-                result.clarification = {
-                    "id": None,
-                    "question": plan.clarification_question or "Could you clarify the question?",
-                    "options": [{"value": o, "label": o} for o in plan.clarification_options],
-                    "source": "model",
-                }
-                sink.step("clarification", result.clarification["question"], result.clarification, t0)
-                return None
-            self._record_plan(result, plan)
-            sink.step(
-                "sql",
-                "SQL written" if attempt_no == 0 else f"SQL corrected (attempt {attempt_no + 1})",
-                {"sql": plan.sql, "plan": plan.plan, "explanation": plan.explanation},
-                t0,
-            )
-            outcome = self._check_and_execute(result, sink, plan, attempt_no, empty_retry_used)
-            if isinstance(outcome, QueryResult):
-                return outcome
-            if outcome is None:
-                return None  # blocked
-            feedback, empty = outcome
-            empty_retry_used = empty_retry_used or empty
-            last_error = feedback
-            messages.append({"role": "user", "content": correction_message(feedback)})
+    def _next_attempt(self, state: _State, feedback: str) -> dict[str, Any]:
+        """Ask for a correction, or give up once the budget is spent."""
+        state["messages"].append({"role": "user", "content": correction_message(feedback)})
+        attempt_no = state["attempt_no"] + 1
+        route = "retry" if attempt_no <= self.config.max_corrections else "give_up"
+        return {"attempt_no": attempt_no, "last_error": feedback, "route": route}
+
+    def _node_generate(self, state: _State) -> dict[str, Any]:
+        result, sink, messages, attempt_no = state["result"], state["sink"], state["messages"], state["attempt_no"]
+        if attempt_no:
+            result.corrections += 1
+        t0 = time.monotonic()
+        reply = self._call(result, messages, self.config.max_tokens)
+        messages.append({"role": "assistant", "content": reply})
+        try:
+            plan = parse_plan(reply)
+        except ReplyParseError as exc:
+            result.attempts.append(Attempt(sql="", stage="parse", error=str(exc)))
+            sink.step("correction", "The model's reply was not valid JSON; asking again", {"error": str(exc)}, t0)
+            update = self._next_attempt(state, f"{exc}. Reply with the JSON object.")
+            return {**update, "last_error": f"the reply could not be parsed ({exc})"}
+        if plan.action == "refuse":
+            result.status = "refused"
+            result.attempts.append(Attempt(sql="", stage="refused", error=plan.refusal))
+            result.blocked = {"layer": "model", "reasons": [plan.refusal or "the model declined the request"]}
+            sink.step("blocked", "The model declined the request", result.blocked, t0)
+            return {"route": "end"}
+        if plan.action == "clarify":
+            result.status = "clarification"
+            result.attempts.append(Attempt(sql="", stage="clarify"))
+            result.clarification = {
+                "id": None,
+                "question": plan.clarification_question or "Could you clarify the question?",
+                "options": [{"value": o, "label": o} for o in plan.clarification_options],
+                "source": "model",
+            }
+            sink.step("clarification", result.clarification["question"], result.clarification, t0)
+            return {"route": "end"}
+        self._record_plan(result, plan)
+        sink.step(
+            "sql",
+            "SQL written" if attempt_no == 0 else f"SQL corrected (attempt {attempt_no + 1})",
+            {"sql": plan.sql, "plan": plan.plan, "explanation": plan.explanation},
+            t0,
+        )
+        return {"plan": plan, "route": "sql"}
+
+    def _node_check(self, state: _State) -> dict[str, Any]:
+        plan = state["plan"]
+        assert plan is not None
+        outcome = self._check_and_execute(
+            state["result"], state["sink"], plan, state["attempt_no"], state["empty_retry_used"]
+        )
+        if isinstance(outcome, QueryResult):
+            return {"query_result": outcome, "route": "ok"}
+        if outcome is None:
+            return {"route": "end"}  # blocked
+        feedback, empty = outcome
+        update = self._next_attempt(state, feedback)
+        return {**update, "empty_retry_used": state["empty_retry_used"] or empty}
+
+    def _node_give_up(self, state: _State) -> dict[str, Any]:
+        result, sink = state["result"], state["sink"]
         last = result.attempts[-1] if result.attempts else None
         policy = [v for v in ((last.validation or {}).get("violations", []) if last else []) if v.get("code") in
                   POLICY_CODES]  # fmt: skip
         if policy:
             # The model kept asking for personal data: report it as blocked, not as a failure.
             self._block(result, sink, "validator", [str(v["message"]) for v in policy], result.sql)
-            return None
+            return {}
         result.status = "error"
-        result.error = f"no working query after {cfg.max_corrections + 1} attempts: {last_error}"
-        sink.step("error", "Gave up after the correction budget", {"error": last_error})
-        return None
+        result.error = f"no working query after {self.config.max_corrections + 1} attempts: {state['last_error']}"
+        sink.step("error", "Gave up after the correction budget", {"error": state["last_error"]})
+        return {}
+
+    def _node_chart(self, state: _State) -> dict[str, Any]:
+        result = state["result"]
+        chart = recommend_chart(result.columns, result.column_types, result.rows)
+        result.chart = chart.to_dict()
+        state["sink"].step("chart", f"Chart: {chart.type}", {"type": chart.type, "reason": chart.reason})
+        return {}
+
+    def _node_answer(self, state: _State) -> dict[str, Any]:
+        query_result = state["query_result"]
+        if self.config.generate_answer and query_result is not None:
+            self._answer(state["result"], state["sink"], query_result)
+        state["result"].status = "answered"
+        return {}
 
     def _record_plan(self, result: AgentResult, plan: ModelPlan) -> None:
         result.sql = plan.sql
@@ -787,6 +880,28 @@ def _dimension_names(catalog: Catalog) -> set[str]:
         names.add(canonical)
         names.update(words)
     return {n.lower() for n in names if n}
+
+
+class _State(TypedDict, total=False):
+    """State passed between the graph nodes (objects are shared and filled in place)."""
+
+    result: AgentResult
+    sink: _Sink
+    answered: list[TurnRecord]
+    resolved: dict[str, str]
+    context: RetrievedContext
+    examples: list[Document]
+    messages: list[Message]
+    plan: ModelPlan | None
+    query_result: QueryResult | None
+    attempt_no: int
+    empty_retry_used: bool
+    last_error: str
+    route: str
+
+
+def _route(state: _State) -> str:
+    return state.get("route", "end")
 
 
 class _Sink:

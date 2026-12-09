@@ -119,6 +119,7 @@ def generation_user_message(
     last_date: str | None,
     history: list[TurnContext],
     clarifications: list[str],
+    examples: str = "",
 ) -> str:
     """Build the user message of the SQL-writing call.
 
@@ -130,6 +131,7 @@ def generation_user_message(
         last_date: Last date of the data, if known.
         history: Earlier turns of the conversation, oldest first.
         clarifications: Choices the user made for ambiguous terms.
+        examples: Validated examples section (see :func:`tally.agent.examples.examples_text`).
 
     Returns:
         The message text.
@@ -138,6 +140,8 @@ def generation_user_message(
     if first_date and last_date:
         parts[0] += f" The data covers {first_date} to {last_date}."
     parts += ["", "SCHEMA:", schema_text, ""]
+    if examples:
+        parts += [examples, ""]
     if history:
         parts.append("CONVERSATION SO FAR (most recent last):")
         for i, turn in enumerate(history, 1):

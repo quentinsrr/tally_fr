@@ -50,6 +50,8 @@ _FR: list[tuple[re.Pattern[str], str]] = [
             "Réponse construite à partir du résultat (le modèle citait d'autres chiffres)",
         ),
         (r"^Full schema \((\d+) tables, (\d+) views\)$", r"Schéma complet (\1 tables, \2 vues)"),
+        (r"^1 validated examples$", "1 exemple validé"),
+        (r"^(\d+) validated examples$", r"\1 exemples validés"),
         (r"^Found (.+)$", r"Trouvé : \1"),
         (
             r"^Nothing matched: (\d+) tables, (\d+) views given$",

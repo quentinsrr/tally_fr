@@ -127,6 +127,7 @@ class Workspace:
                 store=SqliteStore(self.appdb, connection_id),
                 tag=f"api:{connection_id}",
             )
+            services.agent.example_source = lambda: self.evaluations.examples(connection_id)
             with self._guard:
                 self._services[connection_id] = services
             log.info("workspace.ready", connection=connection_id, tables=len(services.catalog.tables))

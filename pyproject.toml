@@ -21,6 +21,8 @@ dependencies = [
     "typer",
     "uvicorn[standard]",
     "oracledb==26.0.1",
+    "langgraph==1.3.0",
+    "langchain-core==1.9.3",
 ]
 
 [dependency-groups]

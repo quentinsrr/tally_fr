@@ -3,6 +3,7 @@ import { cn, ms } from "@/lib/format";
 
 const LABELS: Record<string, string> = {
   retrieval: "Schéma",
+  examples: "Exemples",
   sql: "SQL",
   validation: "Validation",
   cost: "Coût",

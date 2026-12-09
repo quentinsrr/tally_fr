@@ -12,6 +12,7 @@ import json
 import threading
 from typing import Any
 
+from tally.agent.examples import SqlExample
 from tally.eval.benchmark import BenchmarkItem, check_items
 from tally.eval.runner import gold_cache, run_benchmark, summarize
 from tally.logging_config import get_logger
@@ -77,6 +78,23 @@ class Evaluations:
             )
 
     # ---- questions ---------------------------------------------------------------------------------------------
+    def examples(self, connection_id: str) -> list[SqlExample]:
+        """Return the validated SQL examples of a database: its test questions that expect an answer.
+
+        Follow-ups are left out: alone, « et par mois ? » says nothing.
+
+        Args:
+            connection_id: The database.
+
+        Returns:
+            The examples.
+        """
+        return [
+            SqlExample(item.question, item.gold_sql)
+            for item in self.items(connection_id)
+            if item.expect == "answer" and item.gold_sql.strip() and not item.follow_up_of
+        ]
+
     def items(self, connection_id: str) -> list[BenchmarkItem]:
         """Return the test questions of a database.
 
@@ -262,9 +280,11 @@ def eval_services(workspace: Any, connection_id: str) -> Services:
     connection = workspace.appdb.get(connection_id)
     if connection is None:
         raise KeyError(connection_id)
-    return build_services(
+    services = build_services(
         connection_settings(workspace.settings, connection),
         layer=connection_layer(connection),
         memory_store=True,
         tag=f"eval:{connection_id}",
     )
+    services.agent.example_source = lambda: workspace.evaluations.examples(connection_id)
+    return services

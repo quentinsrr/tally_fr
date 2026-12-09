@@ -28,6 +28,7 @@ Version adaptée de [gelevanog/text-to-sql-agent](https://github.com/gelevanog/t
   - Chaque nombre de la réponse doit figurer dans le résultat.
   - Les affirmations du type « le plus élevé » sont comparées au maximum réel.
   - Sinon, la réponse est réécrite ou remplacée par un modèle de réponse fiable.
+- **Exemples validés** : les questions de test d'une base (écran « Évaluation ») servent d'exemples au modèle ; les plus proches de la question sont ajoutées au prompt.
 - **Conversation** : les questions de suite (« seulement pour mars », « et par mois ? ») reprennent la requête
   précédente.
 
