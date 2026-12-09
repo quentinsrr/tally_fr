@@ -1,3 +1,4 @@
+"""Chat-model interface shared by the OpenRouter, Qwen Cloud, OpenAI, Ollama and fake providers."""
 
 from __future__ import annotations
 

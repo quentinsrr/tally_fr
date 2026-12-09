@@ -80,6 +80,7 @@ class OpenAICompatibleModel:
             "stream": False,
         }
         if self.kind == "gateway":
+            # Newer models behind a metered gateway reject `temperature`; their default is used.
             del body["temperature"]
         if self.kind == "openrouter":
             if self.fallback_models:

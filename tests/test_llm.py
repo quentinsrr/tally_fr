@@ -1,10 +1,10 @@
 """Model providers without network: the free-only guard, request shapes (OpenRouter, Qwen Cloud), error mapping,
+the budget wrapper, the fake model and reply parsing."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -58,6 +58,7 @@ def test_free_only_guard_refuses_paid_ids_and_paid_fallbacks() -> None:
             base_url="https://openrouter.ai/api/v1",
             api_key=FAKE_KEY,
             model="x/free-model:free",
+            fallback_models=["vendor/big-model"],
         )
 
 
@@ -86,6 +87,7 @@ def test_factory_applies_the_guard_before_building_anything() -> None:
 
 def test_paid_gateway_is_refused_by_default_and_allowed_only_by_the_explicit_opt_in() -> None:
     settings = Settings(
+        llm_provider="gateway", llm_model="metered-model", llm_base_url="http://127.0.0.1:9/v1", llm_api_key="k"
     )
     assert settings.allow_paid_models is False
     with pytest.raises(PolicyViolationError, match="TALLY_ALLOW_PAID_MODELS"):
@@ -95,6 +97,7 @@ def test_paid_gateway_is_refused_by_default_and_allowed_only_by_the_explicit_opt
         build_chat_model(settings.model_copy(update={"allow_paid_models": True}), provider="openrouter", model="x/y")
     allowed = build_chat_model(settings.model_copy(update={"allow_paid_models": True}))
     assert isinstance(allowed, OpenAICompatibleModel)
+    assert allowed.label == "gateway/metered-model" and not allowed.require_free
 
 
 def test_paid_opt_in_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,10 +108,10 @@ def test_paid_opt_in_is_read_from_the_environment(monkeypatch: pytest.MonkeyPatc
 
 def test_gateway_request_shape_and_budget_exhausted_is_not_retried(tmp_path: Path) -> None:
     exhausted = {"error": {"type": "budget_exhausted", "message": "project budget exhausted"}}
-    recorder = Recorder(
-    )
+    recorder = Recorder([httpx.Response(200, json=ok_response("metered-model")), httpx.Response(429, json=exhausted)])
     settings = Settings(
         llm_provider="gateway",
+        llm_model="metered-model",
         llm_base_url="http://127.0.0.1:9/v1",
         llm_api_key=FAKE_KEY,
         allow_paid_models=True,
@@ -119,6 +122,7 @@ def test_gateway_request_shape_and_budget_exhausted_is_not_retried(tmp_path: Pat
     model.complete(MESSAGES, max_tokens=50)
     body = json.loads(recorder.requests[0].content)
     assert str(recorder.requests[0].url) == "http://127.0.0.1:9/v1/chat/completions"
+    assert body["model"] == "metered-model"
     assert "models" not in body and "reasoning" not in body and "enable_thinking" not in body
     assert "temperature" not in body
     wrapped = BudgetedModel(model, ledger=CallLedger(tmp_path / "c.jsonl", 10), cache=None, throttle=None)
@@ -268,28 +272,6 @@ def test_budget_wrapper_stops_at_the_hard_budget(tmp_path: Path) -> None:
 def test_fake_model_is_not_wrapped() -> None:
     fake = FakeModel({})
     assert budgeted(fake, Settings(), tag="x") is fake
-
-
-class FakeMessages:
-    def __init__(self) -> None:
-        self.params: dict[str, Any] = {}
-
-    def create(self, **params: Any) -> Any:
-        self.params = params
-        return SimpleNamespace(
-            stop_reason="end_turn",
-            content=[SimpleNamespace(type="text", text='{"action": "refuse", "refusal": "no"}')],
-            usage=SimpleNamespace(input_tokens=7, output_tokens=3),
-        )
-
-
-    messages = FakeMessages()
-    client = SimpleNamespace(messages=messages)
-    completion = model.complete(MESSAGES, max_tokens=100)
-    assert messages.params["system"] == "s"
-    assert messages.params["messages"] == [{"role": "user", "content": "u"}]
-    assert messages.params["output_config"] == {"effort": "low"}
-    assert messages.params["max_tokens"] >= 100
 
 
 # ---- embeddings ---------------------------------------------------------------------------------------------------

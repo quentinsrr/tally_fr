@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+LLMProviderKind = Literal["fake", "ollama", "openrouter", "qwen", "openai", "openai_compatible", "gateway"]
 ClarifyPolicy = Literal["ask", "assume"]
 RetrievalMode = Literal["retrieval", "full"]
 DbDialect = Literal["postgres", "oracle"]
@@ -39,6 +40,7 @@ DEFAULT_EMBEDDING_MODELS: dict[str, str] = {
     "openrouter": "liquid/lfm-2.5-embedding-350m:free",
     "ollama": "qwen3-embedding:0.6b",
 }
+CLOUD_PROVIDERS = frozenset({"openrouter", "qwen", "openai"})
 
 
 def _split(value: object) -> object:

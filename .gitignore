@@ -27,7 +27,7 @@ web/out/
 web/next-env.d.ts
 *.tsbuildinfo
 
-# Tooling (a local .mcp.json is never committed; .mcp.json.example is the template)
+# Tooling (a local .mcp.json is never committed)
 .mcp.json
 .pytest_cache/
 .mypy_cache/

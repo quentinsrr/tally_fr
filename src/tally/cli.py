@@ -289,6 +289,7 @@ def ask(
     conversation: Annotated[str | None, typer.Option(help="Continue this conversation id")] = None,
     provider: Annotated[
         str | None,
+        typer.Option(help="fake | ollama | openrouter | qwen | openai | openai_compatible | gateway"),
     ] = None,
     model: Annotated[str | None, typer.Option(help="Model id")] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Print the full result as JSON")] = False,
@@ -373,6 +374,7 @@ def eval_run(
     name: Annotated[str, typer.Option(help="Result file name in results/")] = "fake",
     provider: Annotated[
         str | None,
+        typer.Option(help="fake | ollama | openrouter | qwen | openai | openai_compatible | gateway"),
     ] = None,
     model: Annotated[str | None, typer.Option(help="Model id")] = None,
     fallbacks: Annotated[str | None, typer.Option(help="Comma-separated OpenRouter fallback models")] = None,

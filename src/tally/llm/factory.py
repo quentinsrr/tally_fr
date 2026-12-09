@@ -44,9 +44,6 @@ def build_chat_model(
             timeout_seconds=settings.ollama_timeout_seconds,
             think=settings.ollama_think,
         )
-            model=name,
-            timeout_seconds=settings.llm_timeout_seconds,
-        )
     base_url = {
         "openrouter": settings.openrouter_base_url,
         "qwen": settings.qwen_base_url,
