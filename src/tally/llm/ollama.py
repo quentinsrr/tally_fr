@@ -48,6 +48,20 @@ def installed_models(base_url: str, *, timeout: float = 5.0, transport: httpx.Ba
     return [str(m.get("name") or m.get("model")) for m in response.json().get("models") or []]
 
 
+def loaded_models(base_url: str, *, timeout: float = 3.0) -> list[dict[str, Any]]:
+    """Models loaded right now, with the share held in graphics memory (Ollama's `ollama ps`)."""
+    with httpx.Client(timeout=timeout) as client:
+        response = client.get(_base(base_url) + "/api/ps")
+        response.raise_for_status()
+    loaded = []
+    for m in response.json().get("models") or []:
+        size, vram = int(m.get("size") or 0), int(m.get("size_vram") or 0)
+        loaded.append({"name": str(m.get("name") or m.get("model")), "size": size,
+                       "gpu_percent": round(100 * vram / size) if size else 0,
+                       "context": int(m.get("context_length") or 0)})  # fmt: skip
+    return loaded
+
+
 class OllamaModel:
     def __init__(
         self,
@@ -58,6 +72,7 @@ class OllamaModel:
         keep_alive: str = "30m",
         timeout_seconds: float = 600.0,
         think: bool | None = None,
+        num_gpu: int = -1,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         if not model:
@@ -67,6 +82,7 @@ class OllamaModel:
         self.num_ctx = num_ctx
         self.keep_alive = keep_alive
         self.think = think
+        self.num_gpu = num_gpu
         self._timeout = timeout_seconds
         self._transport = transport
 
@@ -97,6 +113,8 @@ class OllamaModel:
         }
         if self.think is not None:
             body["think"] = self.think
+        if self.num_gpu >= 0:
+            body["options"]["num_gpu"] = self.num_gpu
         return body
 
     def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:

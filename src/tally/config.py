@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_num_ctx: int = 16384
     """Context window sent with every request; a prompt that does not fit is refused instead of silently truncated."""
+    ollama_num_gpu: int = -1
+    """Layers of the model on the graphics card (Ollama's num_gpu): -1 = let Ollama decide (all that fit), 0 = CPU
+    only, N = N layers (the rest on CPU), e.g. to leave graphics memory to another program. Which card Ollama uses
+    (NVIDIA, or an integrated Intel/AMD one through Vulkan) is set on the Ollama service: see docs/deploiement.md."""
     ollama_keep_alive: str = "30m"
     """How long Ollama keeps the model loaded after a request (avoids reloading 9 GB between questions)."""
     ollama_timeout_seconds: float = 900.0

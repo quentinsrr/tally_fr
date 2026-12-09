@@ -43,6 +43,7 @@ def build_chat_model(
             keep_alive=settings.ollama_keep_alive,
             timeout_seconds=settings.ollama_timeout_seconds,
             think=settings.ollama_think,
+            num_gpu=settings.ollama_num_gpu,
         )
     base_url = {
         "openrouter": settings.openrouter_base_url,

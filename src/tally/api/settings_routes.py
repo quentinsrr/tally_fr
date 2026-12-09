@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import ValidationError
 
 from tally.api.auth import Admin
-from tally.llm.ollama import installed_models
+from tally.llm.ollama import installed_models, loaded_models
 from tally.workspace.app_settings import describe
 from tally.workspace.backup import create_backup, list_backups
 from tally.workspace.registry import Workspace
@@ -62,6 +62,7 @@ def _state(workspace: Workspace) -> dict[str, Any]:
         **describe(workspace.base_settings, workspace.appdb.setting_overrides()),
         "provider": settings.llm_provider,
         "models": _models(workspace),
+        "loaded": _loaded(workspace),
         "server": {
             "cookie_secure": settings.cookie_secure,
             "secret_key": "variable TALLY_SECRET_KEY" if settings.secret_key else "fichier instance/secret.key",
@@ -69,6 +70,17 @@ def _state(workspace: Workspace) -> dict[str, Any]:
         },
         "backups": list_backups(settings.instance_dir / "backups"),
     }
+
+
+def _loaded(workspace: Workspace) -> list[dict[str, Any]] | None:
+    """Where the loaded models run (share in graphics memory), like `ollama ps`."""
+    settings = workspace.settings
+    if settings.llm_provider != "ollama":
+        return None
+    try:
+        return loaded_models(settings.ollama_base_url)
+    except Exception:
+        return None
 
 
 def _models(workspace: Workspace) -> list[str] | None:

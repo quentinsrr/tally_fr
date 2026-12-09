@@ -142,6 +142,34 @@ git pull
 
 La base de l'application se met à jour seule au démarrage (colonnes et tables ajoutées).
 
+## 8. Carte graphique
+
+Le modèle tourne dans Ollama : c'est le **service Ollama** qui choisit la carte, Tally ne fait que régler combien de
+couches du modèle y vont. Contrôle : `ollama ps` (colonne PROCESSOR) ou l'écran **Réglages** de Tally, qui affiche pour
+chaque modèle chargé la part tenue par la carte graphique (« 100 % carte graphique », ou une part sur le processeur).
+
+- **Carte NVIDIA** : rien à faire, Ollama l'utilise par CUDA. Plusieurs cartes : choisir avec `CUDA_VISIBLE_DEVICES`
+  dans le service, ou une instance d'Ollama par carte, chacune sur son port (`CUDA_VISIBLE_DEVICES=0
+  OLLAMA_HOST=127.0.0.1:11434`, `CUDA_VISIBLE_DEVICES=1 OLLAMA_HOST=127.0.0.1:11435`) et `TALLY_OLLAMA_BASE_URL` vers
+  l'une d'elles.
+- **Puce graphique intégrée** (Intel Iris Xe, AMD Radeon intégrée) : par Vulkan, écartée par défaut. Avec le pilote
+  Vulkan de Mesa (`mesa-vulkan-drivers`) :
+
+  ```bash
+  sudo mkdir -p /etc/systemd/system/ollama.service.d
+  printf '[Service]\nEnvironment="OLLAMA_VULKAN=1"\nEnvironment="OLLAMA_IGPU_ENABLE=1"\n' \
+    | sudo tee /etc/systemd/system/ollama.service.d/vulkan.conf
+  sudo systemctl daemon-reload && sudo systemctl restart ollama
+  ```
+
+  Mesuré sur un portable Intel i7-1185G7 (Iris Xe, 32 Go), `qwen2.5-coder:14b` : lecture du prompt 12,8 → 42 jetons/s,
+  écriture inchangée (~4 jetons/s, limitée par la mémoire partagée). Les prompts de Tally étant longs, une question passe
+  d'environ 3 minutes à environ 1 minute.
+- **Réglage dans Tally** : « Couches sur la carte graphique » dans Réglages (`TALLY_OLLAMA_NUM_GPU`) : -1 = toutes celles
+  qui tiennent (défaut), 0 = processeur seul, N = N couches, par exemple pour laisser de la mémoire graphique à un autre
+  programme. Une part sur le processeur dans Réglages signale un modèle ou un contexte trop gros pour la carte : baisser
+  le contexte ou prendre un modèle plus petit.
+
 ## Liste de contrôle
 
 - [ ] `.env` en 600, avec `TALLY_MODE=production` et `TALLY_COOKIE_SECURE=true`

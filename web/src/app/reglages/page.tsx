@@ -17,6 +17,7 @@ const SECTIONS: { title: string; fields: FieldDef[] }[] = [
       { key: "llm_model", label: "Modèle qui écrit le SQL", help: "Changer de modèle change la qualité et la durée des réponses : relancer l’évaluation ensuite.", kind: "model" },
       { key: "llm_answer_model", label: "Modèle qui rédige la réponse", help: "Vide = le même que pour le SQL.", kind: "model" },
       { key: "ollama_num_ctx", label: "Contexte du modèle local", help: "En jetons. Plus grand = plus de mémoire vive ou vidéo.", kind: "number", unit: "jetons" },
+      { key: "ollama_num_gpu", label: "Couches sur la carte graphique", help: "-1 = toutes celles qui tiennent (Ollama décide), 0 = processeur seul, N = N couches. Le choix de la carte se fait dans le service Ollama (docs/deploiement.md).", kind: "number", unit: "couches" },
     ],
   },
   {
@@ -147,6 +148,17 @@ export default function SettingsPage() {
               })}
             </section>
           ))}
+          {state.provider === "ollama" && state.loaded && (
+            <p className="text-[12px] text-zinc-600">
+              {state.loaded.length === 0 ? "Aucun modèle chargé en ce moment (il se charge à la première question)." : state.loaded.map((m) => (
+                <span key={m.name} className="mr-4">
+                  {m.name} : <span className={m.gpu_percent >= 100 ? "text-emerald-800" : m.gpu_percent > 0 ? "text-amber-800" : "text-zinc-800"}>
+                    {m.gpu_percent >= 100 ? "100 % carte graphique" : m.gpu_percent > 0 ? `${m.gpu_percent} % carte graphique, le reste sur le processeur` : "processeur seul"}
+                  </span> · {(m.size / 1e9).toFixed(1)} Go · contexte {m.context.toLocaleString("fr-FR")}
+                </span>
+              ))}
+            </p>
+          )}
           {state.provider === "ollama" && state.models === null && (
             <p className="text-[12px] text-amber-800">Ollama ne répond pas : la liste des modèles installés n’est pas disponible.</p>
           )}

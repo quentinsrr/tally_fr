@@ -388,3 +388,23 @@ def test_factory_wires_the_policy_fallback() -> None:
     model = budgeted(build_chat_model(settings), settings, tag="t")
     assert isinstance(model, BudgetedModel) and model.policy_fallback is not None
     assert model.policy_fallback.label == "openrouter/c/d:free"
+
+
+def test_ollama_num_gpu_and_loaded_models(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tally.llm import ollama as ollama_module
+    from tally.llm.ollama import OllamaModel, loaded_models
+
+    auto = OllamaModel(model="m").body(MESSAGES, max_tokens=10, temperature=0)
+    assert "num_gpu" not in auto["options"]  # -1: Ollama decides
+    cpu = OllamaModel(model="m", num_gpu=0).body(MESSAGES, max_tokens=10, temperature=0)
+    assert cpu["options"]["num_gpu"] == 0
+
+    ps = {"models": [{"name": "qwen2.5-coder:14b", "size": 10_000, "size_vram": 10_000, "context_length": 4096},
+                     {"name": "small", "size": 1000, "size_vram": 250}]}  # fmt: skip
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=ps))
+    real = httpx.Client
+    monkeypatch.setattr(ollama_module.httpx, "Client", lambda **kw: real(transport=transport, **kw))
+    assert [(m["name"], m["gpu_percent"]) for m in loaded_models("http://x")] == [
+        ("qwen2.5-coder:14b", 100),
+        ("small", 25),
+    ]
