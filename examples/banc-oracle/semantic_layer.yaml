@@ -23,19 +23,24 @@ tables:
       email: {description: E-mail du client, pii: true}
   orders:
     description: Une commande par ligne (statut PAID, CANCELLED…), avec son montant en EUR et sa date.
+    notes:
+      - Une commande annulée a quand même été passée ; ne filtrer sur PAID que pour le chiffre d'affaires ou si la question parle de commandes payées.
   regions:
     description: Les régions commerciales (code EU, NA…).
+    notes:
+      - Le nombre de régions se compte dans cette table ; une région peut n'avoir ni client ni vente.
 semantic_views:
   paid_orders:
     description: Commandes payées, avec le code de la région du client.
     synonyms: [commandes payées, ventes payées]
     columns:
       order_id: Identifiant de la commande
+      customer_id: Identifiant du client (jointure vers customers.id)
       region_code: Code de la région
       ordered_at: Date de la commande
       amount: Montant en EUR
     sql: |
-      SELECT o.id AS order_id, r.code AS region_code, o.ordered_at, o.amount
+      SELECT o.id AS order_id, o.customer_id, r.code AS region_code, o.ordered_at, o.amount
       FROM orders o JOIN customers c ON c.id = o.customer_id JOIN regions r ON r.id = c.region_id
       WHERE o.status = 'PAID'
 metrics:

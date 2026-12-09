@@ -62,10 +62,15 @@ def _build_bench() -> str:
         cur.execute(f"ALTER SESSION SET CURRENT_SCHEMA = {SCHEMA}")
         for statement in SCHEMA_SQL:
             cur.execute(statement)
-        cur.executemany("INSERT INTO regions VALUES (:1, :2, :3)", [(1, "EU", "Europe"), (2, "NA", "North America")])
+        cur.executemany(
+            "INSERT INTO regions VALUES (:1, :2, :3)",
+            [(1, "EU", "Europe"), (2, "NA", "North America"), (3, "APAC", "Asia Pacific")],
+        )
+        # Region 3 has no customer and customer 21 no order: "how many regions / customers" differs from "how many
+        # with sales", so a benchmark can tell the two readings apart.
         customers = [
             (i, f"Customer {i}", f"c{i}@example.com", 1 + i % 2, dt.datetime(2025, 1, i)) for i in range(1, 21)
-        ]
+        ] + [(21, "Customer 21", "c21@example.com", 1, dt.datetime(2025, 1, 21))]
         cur.executemany("INSERT INTO customers VALUES (:1, :2, :3, :4, :5)", customers)
         statuses = ["PAID", "PAID", "PAID", "CANCELLED"]
         orders = [
@@ -297,7 +302,7 @@ def test_cross_join_is_flagged_by_the_cost_estimate_and_timeout(db: OracleDataba
     with pytest.raises(QueryError) as info:
         executor.execute(cross)
     assert info.value.timeout
-    assert executor.execute("SELECT COUNT(*) FROM regions").rows[0][0] == 2  # the pooled session still works
+    assert executor.execute("SELECT COUNT(*) FROM regions").rows[0][0] == 3  # the pooled session still works
 
 
 @needs_oracle
