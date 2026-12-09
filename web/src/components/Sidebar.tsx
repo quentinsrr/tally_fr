@@ -68,6 +68,23 @@ export function Sidebar() {
           </select>
         </label>
       )}
+      {isAdmin && connection && (
+        <div className="mx-3 mt-4">
+          <div className="px-2 pb-1 text-[12px] text-zinc-500">Améliorer les réponses de cette base</div>
+          {[
+            [`/bases/${connection}`, "Tables, descriptions et notes"],
+            [`/bases/${connection}/regles`, "Règles et vocabulaire"],
+            [`/bases/${connection}/couche`, "YAML et versions"],
+            [`/bases/${connection}/evaluation`, "Évaluer la base"],
+          ].map(([href, label]) => (
+            <Link key={href} href={href}
+              className={cn("block rounded-md px-3 py-1.5 text-[13px]",
+                pathname === href ? "bg-white/10 text-white" : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100")}>
+              {label}
+            </Link>
+          ))}
+        </div>
+      )}
       <div className="mt-auto space-y-3 border-t border-white/10 px-5 py-5 text-[12px]">
         {me.accounts && (
           <div className="flex items-center gap-2">

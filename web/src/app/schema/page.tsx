@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
+import { useSession } from "@/components/Session";
 import { highlightSql } from "@/components/SqlBlock";
 import { KeyIcon, LockIcon } from "@/components/icons";
 import { api, type SchemaInfo, type TableInfo } from "@/lib/api";
@@ -17,6 +19,7 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export default function SchemaPage() {
+  const { me, connection } = useSession();
   const [schema, setSchema] = useState<SchemaInfo | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<Tab>("tables");
@@ -37,7 +40,15 @@ export default function SchemaPage() {
   return (
     <div className="px-8 py-6">
       <header className="mb-5">
-        <h1 className="text-[17px] font-semibold tracking-tight">Schéma et couche sémantique</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="mr-auto text-[17px] font-semibold tracking-tight">Schéma et couche sémantique</h1>
+          {me.role === "admin" && connection && (
+            <>
+              <Link href={`/bases/${connection}`} className="rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft">Modifier les tables et les notes</Link>
+              <Link href={`/bases/${connection}/regles`} className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[13px] hover:border-zinc-500">Modifier règles et vocabulaire</Link>
+            </>
+          )}
+        </div>
         <p className="text-[12.5px] text-zinc-500">
           Ce que Tally sait de {schema?.company ?? "la base"} : tables, colonnes, clés, volumes et exemples de valeurs lus dans la
           base, plus la couche sémantique YAML (descriptions, définitions des indicateurs, synonymes, jointures, termes ambigus).
