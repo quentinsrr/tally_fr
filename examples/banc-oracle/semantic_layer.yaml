@@ -10,6 +10,7 @@ reporting:
 rules:
   - Le chiffre d'affaires ne compte que les commandes au statut PAID (payées).
   - Les commandes au statut CANCELLED sont annulées.
+  - Un client « a passé une commande » s'il a au moins une ligne dans orders, quel que soit son statut (annulée comprise).
 synonyms:
   revenue: [chiffre d'affaires, CA, ventes, recettes]
   orders: [commande, commandes, achat, achats]
@@ -19,6 +20,8 @@ synonyms:
 tables:
   customers:
     description: Un client par ligne, rattaché à une région.
+    notes:
+      - "Pour compter des clients, partir de cette table (customers.region_id = regions.id), pas de paid_orders : un client peut n'avoir aucune commande."
     columns:
       email: {description: E-mail du client, pii: true}
   orders:

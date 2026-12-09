@@ -56,7 +56,11 @@ class Evaluations:
         self._lock = threading.Lock()
         with appdb.connect() as conn:
             conn.executescript(EVAL_SCHEMA)
-            # A run cannot survive a restart of the server.
+
+    def mark_interrupted(self) -> None:
+        """At server start only: a run cannot survive a restart. Not in __init__, or any CLI command (tally.sh etat,
+        backups, users) would flag the runs of the live server."""
+        with self.appdb.connect() as conn:
             conn.execute(
                 "UPDATE eval_runs SET status = ?, finished_at = ? WHERE status = ?", (INTERRUPTED, _now(), RUNNING)
             )

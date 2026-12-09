@@ -105,4 +105,8 @@ def test_a_run_left_running_is_marked_interrupted(tmp_path: Path) -> None:
                                     username="u", data_schema="public"))  # fmt: skip
     with workspace.appdb.connect() as conn:
         conn.execute("INSERT INTO eval_runs (connection_id, status, started_at, total) VALUES ('b', 'running', 'x', 3)")
+    # A CLI command (tally.sh etat, backups...) builds a Workspace while the server runs: the run stays running.
+    assert Workspace(settings).evaluations.runs("b")[0]["status"] == "running"
+    with TestClient(create_app(settings=settings)):  # server start
+        pass
     assert Workspace(settings).evaluations.runs("b")[0]["status"] == "interrupted"

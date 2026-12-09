@@ -108,6 +108,7 @@ def create_app(
         if getattr(app.state, "services", None) is None and app.state.workspace is None:
             configure_logging(settings.log_level, settings.log_format)
             app.state.workspace = Workspace(settings)
+            app.state.workspace.evaluations.mark_interrupted()
             if app.state.workspace.default_id() is None:
                 # No connection in the application database yet: the database of .env, as before.
                 app.state.services = await asyncio.to_thread(build_services, settings, tag="api")
