@@ -354,6 +354,7 @@ def mcp(
         bool, typer.Option("--with-ask", help="Also expose `ask`: Tally's own agent with TALLY_LLM_PROVIDER")
     ] = False,
 ) -> None:
+    """MCP server for MCP clients: describe_schema, validate_sql, run_sql (and optionally ask).
     stdout carries the protocol; logs go to stderr."""
     from tally.mcp_server import serve as serve_mcp
 

@@ -1,3 +1,4 @@
+"""MCP server: Tally's schema knowledge and execution guard as tools for any MCP client.
 
 The client's model writes the SQL; Tally contributes the deterministic parts: the catalog and semantic layer
 (tables, columns, joins, metrics, business rules, ambiguous terms), view expansion, the sqlglot validator, the
@@ -5,6 +6,7 @@ EXPLAIN cost guard and the read-only execution path (reader role, READ ONLY tran
 optional row-level security). No model is called unless the optional `ask` tool is enabled with `--with-ask`; it
 then runs Tally's own agent with the configured provider (the offline demo model by default).
 
+    tally mcp                        # stdio, for desktop MCP clients
     tally mcp --http --port 8765     # Streamable HTTP on http://127.0.0.1:8765/mcp
 """
 

@@ -1,4 +1,5 @@
 """The MCP server: tools listed with their schemas and annotations, the guard's verdicts through the protocol
+(in-process client), the audit log, the optional `ask` tool, and the stdio transport as desktop MCP clients
 launch it."""
 
 from __future__ import annotations
