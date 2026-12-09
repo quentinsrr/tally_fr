@@ -1,7 +1,7 @@
 """Static SQL validation with sqlglot, before anything reaches the database.
 
 A query passes only if it is exactly one read-only SELECT (WITH allowed) that reads allow-listed tables and columns,
-never a PII column (directly, through a CTE, a whole-row reference or SELECT *), and calls only allow-listed
+never a PII column (directly, through a CTE, a whole-row reference or ``SELECT *``), and calls only allow-listed
 functions. The outermost LIMIT is enforced. What runs is the SQL regenerated from the validated syntax tree with
 comments removed, so the text the database sees is exactly what was checked.
 
@@ -297,16 +297,21 @@ _ORACLE_NOW: tuple[type[exp.Expression], ...] = tuple(
 
 @dataclass(frozen=True)
 class Violation:
+    """One reason a query is refused or must be corrected; ``hard`` ones are never retried."""
+
     code: str
     message: str
     hard: bool = True
 
     def to_dict(self) -> dict[str, object]:
+        """Return the violation as a dict."""
         return {"code": self.code, "message": self.message, "hard": self.hard}
 
 
 @dataclass
 class ValidationResult:
+    """Outcome of the validation of a SQL query."""
+
     sql: str
     """The SQL that may run: regenerated from the checked tree, comments removed, LIMIT enforced."""
     violations: list[Violation] = field(default_factory=list)
@@ -319,16 +324,20 @@ class ValidationResult:
 
     @property
     def ok(self) -> bool:
+        """True when nothing was found."""
         return not self.violations
 
     @property
     def hard(self) -> bool:
+        """True when a violation must block the request without a second try."""
         return any(v.hard for v in self.violations)
 
     def feedback(self) -> str:
+        """Return the violations as one message for the model's correction."""
         return "; ".join(v.message for v in self.violations)
 
     def to_dict(self) -> dict[str, object]:
+        """Return the result as a dict for the API."""
         return {
             "ok": self.ok,
             "sql": self.sql,
@@ -349,8 +358,10 @@ def _function_label(node: exp.Func) -> str:
 
 @lru_cache(maxsize=8)
 def allowed_function_classes(extra: tuple[str, ...] = (), dialect: str = DIALECT) -> frozenset[str]:
-    """sqlglot class names (and lower-case names of functions sqlglot does not model) for the allow-list. The
-    PostgreSQL samples name the dialect-neutral classes; Oracle adds its own functions, parsed as Oracle SQL."""
+    """Sqlglot class names (and lower-case names of functions sqlglot does not model) for the allow-list.
+
+    The PostgreSQL samples name the dialect-neutral classes; Oracle adds its own functions, parsed as Oracle SQL.
+    """
     labels: set[str] = set()
     batches: list[tuple[str, list[str]]] = [(DIALECT, list(ALLOWED_FUNCTION_SAMPLES.values()))]
     if dialect == "oracle":
@@ -367,7 +378,7 @@ def allowed_function_classes(extra: tuple[str, ...] = (), dialect: str = DIALECT
 
 @lru_cache(maxsize=1)
 def dangerous_function_classes() -> frozenset[str]:
-    """sqlglot class names (and lower-case names) of the functions that are blocked outright."""
+    """Sqlglot class names (and lower-case names) of the functions that are blocked outright."""
     labels: set[str] = set()
     for sample in DANGEROUS_FUNCTION_SAMPLES:
         tree = sqlglot.parse_one(f"SELECT {sample} FROM t", read=DIALECT)  # noqa: S608  # constant samples
@@ -377,16 +388,22 @@ def dangerous_function_classes() -> frozenset[str]:
 
 
 def is_dangerous_function(label: str, display: str) -> bool:
-    """`label` is the sqlglot class name (or the lower-case name sqlglot does not model), `display` the lower-case
-    function name."""
+    """Return the label and display name of a function call.
+
+    `label` is the sqlglot class name (or the lower-case name sqlglot does not model), `display` the lower-case
+    function name.
+    """
     return label in dangerous_function_classes() or display.startswith(
         DANGEROUS_FUNCTION_PREFIXES + ORACLE_DANGEROUS_PREFIXES
     )
 
 
 def _qualified_call(node: exp.Func) -> str | None:
-    """`pkg.fn(...)` / `schema.pkg.fn(...)`: the qualified name, or None for a plain call. sqlglot keeps only `fn` as
-    the function's name, so without this check dbms_lock.sleep(5) would look like an unknown function `sleep`."""
+    """Return the qualified name of a package function call.
+
+    `pkg.fn(...)` / `schema.pkg.fn(...)`: the qualified name, or None for a plain call. sqlglot keeps only `fn` as
+    the function's name, so without this check dbms_lock.sleep(5) would look like an unknown function `sleep`.
+    """
     parent = node.parent
     if isinstance(parent, exp.Dot) and parent.expression is node:
         return parent.sql().split("(")[0].lower()
@@ -394,6 +411,23 @@ def _qualified_call(node: exp.Func) -> str | None:
 
 
 class SQLValidator:
+    """Static checks of generated SQL with sqlglot, before anything reaches the database.
+
+    Args:
+        schema: Allowed tables and their columns with types (``table`` for the data schema,
+            ``schema.table`` for the extra schemas).
+        pii: Personal-data columns of each table.
+        max_rows: LIMIT enforced on the outermost query.
+        data_schema: The primary schema.
+        extra_functions: Functions allowed on top of the built-in list.
+        today: Pin ``CURRENT_DATE`` / ``NOW()`` to this date (the demo).
+        dialect: SQL dialect (``postgres`` or ``oracle``).
+        extra_schemas: Other schemas the SQL may read.
+
+    Raises:
+        ValueError: Unsupported dialect.
+    """
+
     def __init__(
         self,
         *,
@@ -406,7 +440,7 @@ class SQLValidator:
         dialect: str = DIALECT,
         extra_schemas: Iterable[str] = (),
     ) -> None:
-        """schema / pii keys: "table" for the data schema, "other_schema.table" for each of `extra_schemas`."""
+
         if dialect not in SUPPORTED_DIALECTS:
             raise ValueError(f"unsupported SQL dialect {dialect!r} (supported: {sorted(SUPPORTED_DIALECTS)})")
         self.dialect = dialect
@@ -421,6 +455,14 @@ class SQLValidator:
 
     # ---- entry point ------------------------------------------------------------------------------------------
     def validate(self, sql: str) -> ValidationResult:
+        """Check a query and return the SQL that may run.
+
+        Args:
+            sql: The SQL written by the model.
+
+        Returns:
+            The verdict: the regenerated SQL (comments removed, LIMIT enforced) and the violations found.
+        """
         result = ValidationResult(sql="")
         text = sql.strip().rstrip(";").strip()
         if not text:

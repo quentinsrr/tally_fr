@@ -12,11 +12,26 @@ from cryptography.fernet import Fernet, InvalidToken
 
 
 class SecretBox:
+    """Encrypts connection passwords with Fernet.
+
+    Args:
+        key: The Fernet key.
+    """
+
     def __init__(self, key: str | bytes) -> None:
         self._fernet = Fernet(key.encode() if isinstance(key, str) else key)
 
     @classmethod
     def from_settings(cls, secret_key: str, key_file: Path) -> SecretBox:
+        """Build the box from the configured key, else from the key file (created on first use).
+
+        Args:
+            secret_key: Configured key.
+            key_file: Key file.
+
+        Returns:
+            The box.
+        """
         if secret_key:
             return cls(secret_key)
         if not key_file.exists():
@@ -27,9 +42,11 @@ class SecretBox:
         return cls(key_file.read_bytes().strip())
 
     def encrypt(self, secret: str) -> str:
+        """Encrypt a secret (empty stays empty)."""
         return self._fernet.encrypt(secret.encode()).decode() if secret else ""
 
     def decrypt(self, token: str) -> str:
+        """Decrypt a token (empty stays empty)."""
         if not token:
             return ""
         try:

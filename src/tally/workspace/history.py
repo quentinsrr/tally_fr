@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS saved_questions (
 
 @dataclass(frozen=True)
 class Actor:
+    """Who is acting: the user name that owns conversations and appears in the audit log."""
+
     username: str
     is_admin: bool = False
 
@@ -66,6 +68,14 @@ _ACTOR: contextvars.ContextVar[Actor] = contextvars.ContextVar("tally_actor", de
 
 @contextmanager
 def acting_as(actor: Actor) -> Iterator[None]:
+    """Run a block on behalf of a user (the stores read the actor from a context variable).
+
+    Args:
+        actor: The user.
+
+    Yields:
+        Nothing; the actor is reset afterwards.
+    """
     token = _ACTOR.set(actor)
     try:
         yield
@@ -78,6 +88,15 @@ def _now() -> str:
 
 
 class SqliteStore:
+    """A :class:`~tally.agent.store.Store` in the application database, for one connection.
+
+    Each user sees only their conversations; the audit log shows everything to administrators.
+
+    Args:
+        appdb: The application database.
+        connection_id: The database the conversations are about.
+    """
+
     def __init__(self, appdb: AppDatabase, connection_id: str) -> None:
         self.appdb = appdb
         self.connection_id = connection_id
@@ -86,6 +105,7 @@ class SqliteStore:
 
     # ---- conversations -------------------------------------------------------------------------------------------
     def new_conversation(self, title: str = "") -> str:
+        """See :meth:`tally.agent.store.Store.new_conversation`."""
         conversation_id = uuid.uuid4().hex
         with self.appdb.connect() as conn:
             conn.execute(
@@ -104,6 +124,7 @@ class SqliteStore:
         return row is not None
 
     def turns(self, conversation_id: str) -> list[TurnRecord]:
+        """See :meth:`tally.agent.store.Store.turns`."""
         if not self.owns(conversation_id):
             return []
         with self.appdb.connect() as conn:
@@ -113,6 +134,11 @@ class SqliteStore:
         return [_turn(json.loads(r["record"])) for r in rows]
 
     def add_turn(self, turn: TurnRecord) -> None:
+        """See :meth:`tally.agent.store.Store.add_turn`.
+
+        Raises:
+            PermissionError: The conversation belongs to someone else or to another database.
+        """
         actor = _ACTOR.get()
         with self.appdb.connect() as conn:
             owner = conn.execute(
@@ -153,12 +179,29 @@ class SqliteStore:
             conn.execute("UPDATE conversations SET title = ? WHERE id = ?", (title[:200], conversation_id))
 
     def rename(self, conversation_id: str, title: str) -> bool:
+        """Rename one of the current user's conversations.
+
+        Args:
+            conversation_id: The conversation.
+            title: New title.
+
+        Returns:
+            False for an empty title or a conversation the user does not own.
+        """
         if not self.owns(conversation_id) or not title.strip():
             return False
         self.set_title(conversation_id, " ".join(title.split()))
         return True
 
     def delete_conversation(self, conversation_id: str) -> bool:
+        """Delete one of the current user's conversations and its turns.
+
+        Args:
+            conversation_id: The conversation.
+
+        Returns:
+            False for a conversation the user does not own.
+        """
         if not self.owns(conversation_id):
             return False
         with self.appdb.connect() as conn:
@@ -167,6 +210,7 @@ class SqliteStore:
 
     # ---- audit ---------------------------------------------------------------------------------------------------
     def audit(self, record: AuditRecord) -> None:
+        """See :meth:`tally.agent.store.Store.audit`."""
         with self.appdb.connect() as conn:
             cursor = conn.execute(
                 "INSERT INTO audit_log (connection_id, username, ts, record) VALUES (?, ?, ?, ?)",
@@ -180,6 +224,7 @@ class SqliteStore:
             record.id = int(cursor.lastrowid or 0)
 
     def audit_log(self, limit: int = 200) -> list[AuditRecord]:
+        """See :meth:`tally.agent.store.Store.audit_log` (a user sees only their own records)."""
         actor = _ACTOR.get()
         query = "SELECT id, username, record FROM audit_log WHERE connection_id = ?"
         params: list[Any] = [self.connection_id]
@@ -207,6 +252,7 @@ class SqliteStore:
 
     # ---- saved questions -----------------------------------------------------------------------------------------
     def saved(self) -> list[SavedQuestion]:
+        """See :meth:`tally.agent.store.Store.saved`."""
         with self.appdb.connect() as conn:
             rows = conn.execute(
                 "SELECT id, question, description, category FROM saved_questions WHERE connection_id = ? ORDER BY id",
@@ -215,6 +261,7 @@ class SqliteStore:
         return [SavedQuestion(**dict(r)) for r in rows]
 
     def add_saved(self, question: SavedQuestion) -> SavedQuestion:
+        """See :meth:`tally.agent.store.Store.add_saved`."""
         with self.appdb.connect() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO saved_questions (connection_id, question, description, category)"
@@ -229,6 +276,7 @@ class SqliteStore:
         return SavedQuestion(**dict(row))
 
     def delete_saved(self, saved_id: int) -> bool:
+        """See :meth:`tally.agent.store.Store.delete_saved`."""
         with self.appdb.connect() as conn:
             cursor = conn.execute(
                 "DELETE FROM saved_questions WHERE id = ? AND connection_id = ?", (saved_id, self.connection_id)

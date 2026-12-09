@@ -15,6 +15,14 @@ from psycopg_pool import ConnectionPool
 
 
 class Database:
+    """A PostgreSQL database with two pools: the owner (Tally's own schema) and the read-only reader.
+
+    Args:
+        owner_url: URL of the owner account.
+        reader_url: URL of the read-only account that runs the generated SQL.
+        pool_size: Connections per pool.
+    """
+
     def __init__(self, owner_url: str, reader_url: str, *, pool_size: int = 4) -> None:
         self.owner_url = owner_url
         self.reader_url = reader_url
@@ -27,6 +35,11 @@ class Database:
 
     @contextmanager
     def owner(self) -> Iterator[psycopg.Connection]:
+        """Yield a connection of the owner account.
+
+        Yields:
+            The connection.
+        """
         if self._owner_pool is None:
             self._owner_pool = self._pool(self.owner_url)
         with self._owner_pool.connection() as conn:
@@ -34,12 +47,18 @@ class Database:
 
     @contextmanager
     def reader(self) -> Iterator[psycopg.Connection]:
+        """Yield a connection of the read-only account.
+
+        Yields:
+            The connection.
+        """
         if self._reader_pool is None:
             self._reader_pool = self._pool(self.reader_url)
         with self._reader_pool.connection() as conn:
             yield conn
 
     def close(self) -> None:
+        """Close both pools."""
         for pool in (self._owner_pool, self._reader_pool):
             if pool is not None:
                 pool.close()
@@ -47,4 +66,13 @@ class Database:
 
 
 def connect(url: str, *, autocommit: bool = True) -> psycopg.Connection:
+    """Open a single connection (scripts and tests).
+
+    Args:
+        url: Database URL.
+        autocommit: Autocommit mode.
+
+    Returns:
+        The connection.
+    """
     return psycopg.connect(url, autocommit=autocommit)

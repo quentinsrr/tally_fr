@@ -29,6 +29,15 @@ PERSON_NAME = re.compile(r"^(name|nom|full_?name|display_?name)$")
 
 
 def likely_pii(table: str, column: str) -> bool:
+    """Guess from its name whether a column holds personal data.
+
+    Args:
+        table: Table name.
+        column: Column name.
+
+    Returns:
+        True when it looks personal.
+    """
     name = column.lower()
     return bool(PII_PATTERNS.search(name)) or (
         bool(PERSON_TABLES.search(table.lower())) and bool(PERSON_NAME.match(name))
@@ -114,6 +123,16 @@ def _quote(text: str) -> str:
 
 
 def skeleton_yaml(catalog: Catalog, *, schema: str, dialect: str) -> str:
+    """Write the starting semantic layer of a schema, with comments to fill in.
+
+    Args:
+        catalog: The introspected schema.
+        schema: Schema name.
+        dialect: SQL dialect.
+
+    Returns:
+        The YAML text.
+    """
     lines = [HEADER.format(schema=schema, dialect=dialect, tables=len(catalog.tables))]
     lines.append("# Tables : décrire chacune en une phrase, et chaque colonne dont le nom ne suffit pas.")
     lines.append("# allowed: false retire une table du contexte ; pii: true interdit une colonne ; sample: false")

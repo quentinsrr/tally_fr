@@ -19,11 +19,14 @@ DIALECT = "postgres"
 
 @dataclass
 class Expansion:
+    """A SQL query with its semantic views expanded, and the views used."""
+
     sql: str
     views: list[str] = field(default_factory=list)
 
     @property
     def expanded(self) -> bool:
+        """True when at least one view was expanded."""
         return bool(self.views)
 
 

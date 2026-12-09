@@ -1,6 +1,9 @@
-"""Execution accuracy: does the predicted query return the same result as the gold query?
+"""Execution accuracy: compare the predicted result with the gold result.
+
+Does the predicted query return the same result as the gold query?
 
 Rules (documented in the README):
+
 * The row count must match. Rows are compared as a multiset unless the item says order matters.
 * Every gold column must appear among the predicted columns (matched by values, in any position, under any name);
   extra predicted columns are allowed (e.g. a difference column the gold query does not compute).
@@ -32,22 +35,35 @@ SCALES = (1.0, 100.0, 0.01)
 
 @dataclass(frozen=True)
 class Comparison:
+    """Whether two results match, how they were compared and why not."""
+
     match: bool
     method: str
     """exact | columns | values | none"""
     reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the comparison as a dict."""
         return {"match": self.match, "method": self.method, "reason": self.reason}
 
 
 @dataclass(frozen=True)
 class Num:
+    """A number and the decimals it was written with (to accept a rounded prediction)."""
+
     value: float
     decimals: int | None
 
 
 def normalize(value: Any) -> Any:
+    """Normalise a value for comparison (numbers, dates, month strings, text).
+
+    Args:
+        value: A cell.
+
+    Returns:
+        A comparable value.
+    """
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, Decimal):
@@ -88,6 +104,17 @@ def normalize(value: Any) -> Any:
 
 
 def numbers_equal(gold: float, pred: Num, scale: float = 1.0, gold_decimals: int | None = None) -> bool:
+    """Compare a gold number with a predicted one, allowing rounding and a scale (percent vs fraction).
+
+    Args:
+        gold: Gold value.
+        pred: Predicted value.
+        scale: Factor applied to the gold value.
+        gold_decimals: Decimals of the gold value, if rounded.
+
+    Returns:
+        True if equal within tolerance.
+    """
     target = gold * scale
     diff = abs(target - pred.value)
     if diff <= 1e-6 * max(1.0, abs(target)):
@@ -102,6 +129,16 @@ def numbers_equal(gold: float, pred: Num, scale: float = 1.0, gold_decimals: int
 
 
 def values_equal(gold: Any, pred: Any, scale: float = 1.0) -> bool:
+    """Compare two normalised cells.
+
+    Args:
+        gold: Gold cell.
+        pred: Predicted cell.
+        scale: Factor applied to gold numbers.
+
+    Returns:
+        True if equal.
+    """
     if gold is None or pred is None:
         return gold is None and pred is None
     if isinstance(gold, Num) and isinstance(pred, Num):
@@ -142,6 +179,18 @@ def compare_results(
     *,
     order_matters: bool = False,
 ) -> Comparison:
+    """Compare the predicted result with the gold result (execution accuracy).
+
+    Extra and renamed columns are allowed; every gold column must match a predicted one.
+
+    Args:
+        gold_rows: Rows of the gold query.
+        pred_rows: Rows of the predicted query.
+        order_matters: Compare row order too.
+
+    Returns:
+        The comparison.
+    """
     gold = [[normalize(v) for v in row] for row in gold_rows]
     pred = [[normalize(v) for v in row] for row in pred_rows]
     if not gold and not pred:

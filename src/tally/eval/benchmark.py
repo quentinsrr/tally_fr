@@ -15,6 +15,8 @@ Expect = Literal["answer", "clarify", "block"]
 
 
 class FakeReply(BaseModel):
+    """The reply the offline demo model gives to a benchmark item."""
+
     model_config = ConfigDict(extra="forbid")
     action: Literal["sql", "clarify", "refuse"] = "sql"
     sql: str = ""
@@ -23,6 +25,8 @@ class FakeReply(BaseModel):
 
 
 class BenchmarkItem(BaseModel):
+    """A benchmark question and what is expected: gold SQL, clarification or refusal."""
+
     model_config = ConfigDict(extra="forbid")
     id: str
     category: str
@@ -52,6 +56,14 @@ class BenchmarkItem(BaseModel):
 
 
 def load_benchmark(path: Path) -> list[BenchmarkItem]:
+    """Read a YAML benchmark.
+
+    Args:
+        path: The file.
+
+    Returns:
+        The checked items.
+    """
     return check_items(yaml.safe_load(path.read_text(encoding="utf-8")) or [])
 
 
@@ -72,6 +84,15 @@ def check_items(data: list[Any]) -> list[BenchmarkItem]:
 
 
 def conversation_chain(item: BenchmarkItem, by_id: Mapping[str, BenchmarkItem]) -> list[BenchmarkItem]:
+    """Return the item preceded by the items it follows up on, oldest first.
+
+    Args:
+        item: The item.
+        by_id: Every item by id.
+
+    Returns:
+        The chain.
+    """
     chain = [item]
     while chain[0].follow_up_of:
         chain.insert(0, by_id[chain[0].follow_up_of])
@@ -79,8 +100,11 @@ def conversation_chain(item: BenchmarkItem, by_id: Mapping[str, BenchmarkItem]) 
 
 
 def build_playbook(items: list[BenchmarkItem]) -> dict[str, dict[str, Any]]:
-    """What the offline fake model answers: the gold SQL (or the item's `fake` reply) per question, keyed by the
-    question and, for follow-ups, by the previous question too."""
+    """Build the offline model's playbook from the benchmark.
+
+    What the offline fake model answers: the gold SQL (or the item's `fake` reply) per question, keyed by the
+    question and, for follow-ups, by the previous question too.
+    """
     by_id = {item.id: item for item in items}
     playbook: dict[str, dict[str, Any]] = {}
     for item in items:

@@ -1,6 +1,9 @@
-"""Test questions of a database and their runs, managed from the web UI (the YAML benchmark of the CLI, per
+"""Test questions of a database and their runs.
+
+Test questions of a database and their runs, managed from the web UI (the YAML benchmark of the CLI, per
 connection, in the application database). A run asks every question to a separate agent (in-memory history: the
-users' conversations and audit log stay clean) and scores the result against the expected SQL."""
+users' conversations and audit log stay clean) and scores the result against the expected SQL.
+"""
 
 from __future__ import annotations
 
@@ -50,6 +53,12 @@ def _now() -> str:
 
 
 class Evaluations:
+    """Test questions and runs of every database, in the application database.
+
+    Args:
+        appdb: The application database.
+    """
+
     def __init__(self, appdb: AppDatabase) -> None:
         self.appdb = appdb
         self._cancel: set[int] = set()
@@ -58,8 +67,10 @@ class Evaluations:
             conn.executescript(EVAL_SCHEMA)
 
     def mark_interrupted(self) -> None:
-        """At server start only: a run cannot survive a restart. Not in __init__, or any CLI command (tally.sh etat,
-        backups, users) would flag the runs of the live server."""
+        """At server start only: a run cannot survive a restart.
+
+        Not in __init__, or any CLI command (tally.sh etat, backups, users) would flag the runs of the live server.
+        """
         with self.appdb.connect() as conn:
             conn.execute(
                 "UPDATE eval_runs SET status = ?, finished_at = ? WHERE status = ?", (INTERRUPTED, _now(), RUNNING)
@@ -67,11 +78,32 @@ class Evaluations:
 
     # ---- questions ---------------------------------------------------------------------------------------------
     def items(self, connection_id: str) -> list[BenchmarkItem]:
+        """Return the test questions of a database.
+
+        Args:
+            connection_id: The database.
+
+        Returns:
+            The items (empty when none were written).
+        """
         with self.appdb.connect() as conn:
             row = conn.execute("SELECT items FROM eval_sets WHERE connection_id = ?", (connection_id,)).fetchone()
         return check_items(json.loads(row["items"])) if row else []
 
     def save_items(self, connection_id: str, data: list[Any], *, author: str) -> list[BenchmarkItem]:
+        """Replace the test questions of a database.
+
+        Args:
+            connection_id: The database.
+            data: The items as dicts (the YAML benchmark's format).
+            author: Who saved them.
+
+        Returns:
+            The checked items.
+
+        Raises:
+            ValueError: A bad item (nothing is saved).
+        """
         items = check_items(data)  # ValueError before anything is saved
         payload = json.dumps([i.model_dump(exclude_defaults=True) for i in items], ensure_ascii=False)
         with self.appdb.connect() as conn:
@@ -95,6 +127,15 @@ class Evaluations:
         return [{**dict(r), "summary": json.loads(r["summary"]) if r["summary"] else None} for r in rows]
 
     def run(self, connection_id: str, run_id: int) -> dict[str, Any] | None:
+        """Return a run with its records.
+
+        Args:
+            connection_id: The database.
+            run_id: The run.
+
+        Returns:
+            The run, or None.
+        """
         with self.appdb.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM eval_runs WHERE connection_id = ? AND id = ?", (connection_id, run_id)
@@ -108,6 +149,14 @@ class Evaluations:
         return data
 
     def running(self, connection_id: str) -> int | None:
+        """Return the run in progress for a database.
+
+        Args:
+            connection_id: The database.
+
+        Returns:
+            Its identifier, or None.
+        """
         with self.appdb.connect() as conn:
             row = conn.execute(
                 "SELECT id FROM eval_runs WHERE connection_id = ? AND status = ?", (connection_id, RUNNING)
@@ -135,6 +184,11 @@ class Evaluations:
         return run_id
 
     def cancel(self, run_id: int) -> None:
+        """Ask a run to stop after the current question.
+
+        Args:
+            run_id: The run.
+        """
         self._cancel.add(run_id)
 
     def _execute(self, run_id: int, items: list[BenchmarkItem], services_factory: Any) -> None:

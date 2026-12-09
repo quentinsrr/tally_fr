@@ -24,7 +24,7 @@ L'API et l'interface n'écoutent que sur 127.0.0.1 : seul Caddy est joignable de
 
 Copier `.env.example` en `.env` (droits 600, jamais commité). Il ne contient que ce qui concerne le serveur :
 
-```dotenv
+```ini
 TALLY_MODE=production
 TALLY_COOKIE_SECURE=true                      # cookie de session envoyé en HTTPS seulement
 TALLY_CORS_ORIGINS=https://tally.exemple.fr

@@ -31,11 +31,28 @@ log = get_logger(__name__)
 
 
 class DiskCache:
+    """Cache of model replies on disk, keyed by model, messages and parameters (one JSON file per reply).
+
+    Args:
+        directory: Where the replies are kept.
+    """
+
     def __init__(self, directory: Path) -> None:
         self.directory = directory
 
     @staticmethod
     def key(label: str, messages: Sequence[Message], max_tokens: int, temperature: float) -> str:
+        """Return the cache key of a request.
+
+        Args:
+            label: Model label.
+            messages: The chat messages.
+            max_tokens: Reply length limit.
+            temperature: Sampling temperature.
+
+        Returns:
+            A SHA-256 hex digest.
+        """
         material = json.dumps(
             {"model": label, "messages": list(messages), "max_tokens": max_tokens, "temperature": temperature},
             sort_keys=True,
@@ -47,6 +64,14 @@ class DiskCache:
         return self.directory / key[:2] / f"{key}.json"
 
     def get(self, key: str) -> Completion | None:
+        """Return a cached reply.
+
+        Args:
+            key: From :meth:`key`.
+
+        Returns:
+            The completion (marked as cached), or None.
+        """
         path = self._path(key)
         if not path.exists():
             return None
@@ -60,6 +85,12 @@ class DiskCache:
         )
 
     def put(self, key: str, completion: Completion) -> None:
+        """Keep a reply.
+
+        Args:
+            key: From :meth:`key`.
+            completion: The reply.
+        """
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
@@ -72,12 +103,19 @@ class DiskCache:
 
 
 class Throttle:
+    """Keeps a minimum interval between real calls (rate limits of free tiers).
+
+    Args:
+        min_interval: Seconds between two calls; 0 disables it.
+    """
+
     def __init__(self, min_interval: float) -> None:
         self.min_interval = min_interval
         self._next = 0.0
         self._lock = threading.Lock()
 
     def wait(self) -> None:
+        """Sleep until the next call is allowed."""
         if self.min_interval <= 0:
             return
         with self._lock:
@@ -89,6 +127,13 @@ class Throttle:
 
 
 class CallLedger:
+    """Counts real calls against a hard budget and logs each one (never the prompts).
+
+    Args:
+        path: JSON-lines file of the calls; None to keep no log.
+        max_calls: Hard limit of real requests for the process.
+    """
+
     def __init__(self, path: Path | None, max_calls: int) -> None:
         self.path = path
         self.max_calls = max_calls
@@ -99,12 +144,22 @@ class CallLedger:
                 self.calls = sum(1 for line in handle if line.strip())
 
     def reserve(self) -> None:
+        """Count one more real call.
+
+        Raises:
+            BudgetExceededError: The budget is spent.
+        """
         with self._lock:
             if self.calls >= self.max_calls:
                 raise BudgetExceededError(f"call budget of {self.max_calls} real requests reached ({self.path})")
             self.calls += 1
 
     def record(self, **entry: object) -> None:
+        """Append one call to the log.
+
+        Args:
+            **entry: Fields of the line (model, tokens, duration, status...).
+        """
         if self.path is None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -114,6 +169,21 @@ class CallLedger:
 
 
 class BudgetedModel:
+    """Wraps a cloud model: cache, throttle, retries with backoff, hard call budget and ledger.
+
+    Local models are passed through untouched.
+
+    Args:
+        inner: The model.
+        ledger: Budget and log of real calls.
+        cache: Disk cache of replies, or None.
+        throttle: Minimum interval between calls, or None.
+        max_retries: Retries of a retryable error (rate limit, 5xx).
+        retry_base_seconds: First backoff delay (doubled at each retry).
+        tag: Label of the caller in the ledger (e.g. ``api``, ``eval``).
+        policy_fallback: Model used when the provider refuses a request on policy grounds.
+    """
+
     def __init__(
         self,
         inner: ChatModel,
@@ -141,13 +211,23 @@ class BudgetedModel:
 
     @property
     def label(self) -> str:
+        """Label of the wrapped model."""
         return self.inner.label
 
     @property
     def is_local(self) -> bool:
+        """True if the wrapped model runs locally."""
         return self.inner.is_local
 
     def with_tag(self, tag: str) -> BudgetedModel:
+        """Return the same wrapper with another ledger tag.
+
+        Args:
+            tag: Label of the caller in the ledger.
+
+        Returns:
+            A new wrapper sharing the cache, throttle and ledger.
+        """
         return BudgetedModel(
             self.inner,
             ledger=self.ledger,
@@ -160,6 +240,20 @@ class BudgetedModel:
         )
 
     def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:
+        """Ask the model, through the cache, throttle, budget and retries.
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Reply length limit.
+            temperature: Sampling temperature.
+
+        Returns:
+            The reply.
+
+        Raises:
+            BudgetExceededError: The call budget is spent.
+            LLMError: The model failed after the retries.
+        """
         if self.inner.is_local:
             return self.inner.complete(messages, max_tokens=max_tokens, temperature=temperature)
         key = DiskCache.key(self.inner.label, messages, max_tokens, temperature)

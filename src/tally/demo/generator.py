@@ -156,6 +156,8 @@ LAST_NAMES = (
 
 @dataclass
 class Product:
+    """A product of the Lumora catalogue, as the generator needs it to write order lines."""
+
     id: int
     sku: str
     name: str
@@ -169,6 +171,8 @@ class Product:
 
 @dataclass
 class Customer:
+    """A customer, as the generator needs it to pick buyers and write their orders."""
+
     id: int
     country: str
     region_id: int
@@ -185,20 +189,48 @@ class Tables:
     columns: dict[str, list[str]] = field(default_factory=dict)
 
     def add(self, table: str, columns: list[str]) -> list[tuple[object, ...]]:
+        """Declare a table and return its (empty) list of rows to fill.
+
+        Args:
+            table: Table name.
+            columns: Column names, in the order of the row tuples.
+
+        Returns:
+            The list the caller appends rows to.
+        """
         self.columns[table] = columns
         self.rows[table] = []
         return self.rows[table]
 
     def counts(self) -> dict[str, int]:
+        """Return the number of rows of each table."""
         return {table: len(rows) for table, rows in self.rows.items()}
 
 
 def money(value: float | Decimal, decimals: int = 2) -> Decimal:
+    """Round an amount half up, as money is stored.
+
+    Args:
+        value: The amount.
+        decimals: Decimal places to keep.
+
+    Returns:
+        The rounded amount.
+    """
     quantum = Decimal(1).scaleb(-decimals)
     return Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP)
 
 
 def days(start: dt.date, end: dt.date) -> Iterator[dt.date]:
+    """Yield every day from ``start`` to ``end``, both included.
+
+    Args:
+        start: First day.
+        end: Last day.
+
+    Yields:
+        Each day in turn.
+    """
     day = start
     while day <= end:
         yield day
@@ -206,6 +238,15 @@ def days(start: dt.date, end: dt.date) -> Iterator[dt.date]:
 
 
 def month_add(day: dt.date, months: int) -> dt.date:
+    """Shift a date by whole months, keeping the day when the month has it (else its last day).
+
+    Args:
+        day: The date.
+        months: Months to add (negative to go back).
+
+    Returns:
+        The shifted date.
+    """
     year, month = divmod(day.month - 1 + months, 12)
     year += day.year
     month += 1
@@ -214,6 +255,13 @@ def month_add(day: dt.date, months: int) -> dt.date:
 
 
 class Generator:
+    """Generates the synthetic Lumora database, with its planted traps, deterministically.
+
+    Args:
+        seed: Seed of the random generator (same seed, same data).
+        scale: Volume factor (1.0 = the demo's size; smaller for fast tests).
+    """
+
     def __init__(self, seed: int = 42, scale: float = 1.0) -> None:
         self.rng = random.Random(seed)
         self.scale = scale
@@ -228,11 +276,20 @@ class Generator:
         self.ids: dict[str, int] = {}
 
     def next_id(self, table: str) -> int:
+        """Return the next identifier of a table (1, 2, 3...).
+
+        Args:
+            table: Table name.
+
+        Returns:
+            The identifier.
+        """
         self.ids[table] = self.ids.get(table, 0) + 1
         return self.ids[table]
 
     # ---- reference data -------------------------------------------------------------------------------------
     def reference(self) -> None:
+        """Write the reference tables: regions, currencies, countries, categories and marketing channels."""
         self.t.add("regions", ["id", "code", "name", "timezone"]).extend(
             (rid, code, name, tz) for rid, code, name, tz, _, _ in REGIONS
         )
@@ -257,11 +314,21 @@ class Generator:
 
     @staticmethod
     def plan_price(plan_id: int, day: dt.date) -> Decimal:
+        """Return the monthly price of a plan on a given day (the price increase is planted on one date).
+
+        Args:
+            plan_id: Subscription plan.
+            day: Day of the billing.
+
+        Returns:
+            The price.
+        """
         if plan_id == 2 and day < PRICE_INCREASE_DATE:
             return Decimal("8.99")
         return Decimal(next(p for i, _, _, p, _ in PLANS if i == plan_id))
 
     def fx_rates(self) -> None:
+        """Write daily exchange rates to USD for every currency (a random walk around a base rate)."""
         rows = self.t.add("fx_rates", ["currency_code", "rate_date", "usd_per_unit"])
         for code, _, _, base in CURRENCIES:
             level = 0.0
@@ -282,6 +349,7 @@ class Generator:
                 rows.append((code, day, value))
 
     def product_catalog(self) -> None:
+        """Write the products, with launch and discontinuation dates and price changes."""
         rows = self.t.add(
             "products",
             ["id", "sku", "name", "category_id", "list_price_usd", "unit_cost_usd", "launched_on", "discontinued_on"],
@@ -364,6 +432,16 @@ class Generator:
 
     # ---- customers ------------------------------------------------------------------------------------------
     def new_customer(self, region_id: int, signup_at: dt.datetime, *, is_test: bool = False) -> Customer:
+        """Create a customer in a region and remember it for the order generator.
+
+        Args:
+            region_id: Region of the customer.
+            signup_at: Sign-up time.
+            is_test: Mark it as a test account (to be excluded by the business rules).
+
+        Returns:
+            The customer.
+        """
         countries = [(c, share) for c, _, rid, _, share in COUNTRIES if rid == region_id]
         country = self.rng.choices([c for c, _ in countries], [s for _, s in countries])[0]
         segment = "business" if self.rng.random() < 0.14 else "consumer"
@@ -374,6 +452,7 @@ class Generator:
         return customer
 
     def customer_rows(self) -> None:
+        """Write the customers table (personal data included, for the PII checks)."""
         rows = self.t.add(
             "customers",
             [
@@ -438,6 +517,14 @@ class Generator:
     # ---- orders ---------------------------------------------------------------------------------------------
     @staticmethod
     def seasonality(day: dt.date) -> float:
+        """Return the seasonal demand factor of a day (month and weekday effects).
+
+        Args:
+            day: The day.
+
+        Returns:
+            A multiplier around 1.0.
+        """
         month_factor = {
             1: 0.82,
             2: 0.80,
@@ -457,11 +544,29 @@ class Generator:
 
     @staticmethod
     def growth(day: dt.date, region_id: int) -> float:
+        """Return the growth factor of a region on a day since the start of the data.
+
+        Args:
+            day: The day.
+            region_id: The region.
+
+        Returns:
+            A multiplier, 1.0 at the start.
+        """
         years = (day - START).days / 365.25
         rate = {1: 0.22, 2: 0.24, 3: 0.18, 4: 0.45, 5: 0.30}[region_id]
         return float((1 + rate) ** years)
 
     def campaign_lift(self, day: dt.date, region_id: int) -> tuple[float, list[int]]:
+        """Return the demand lift of the campaigns running on a day in a region.
+
+        Args:
+            day: The day.
+            region_id: The region.
+
+        Returns:
+            The lift factor and the identifiers of the active campaigns.
+        """
         lift = 1.0
         active: list[int] = []
         for cid, _, _, reg, start, end, _, factor in CAMPAIGNS:
@@ -471,6 +576,15 @@ class Generator:
         return lift, active
 
     def order_time(self, day: dt.date, region_id: int) -> dt.datetime:
+        """Pick an order time on a day, from a local-hour profile, stored in UTC.
+
+        Args:
+            day: The day.
+            region_id: Region (its time zone).
+
+        Returns:
+            The order timestamp.
+        """
         local_hour = self.rng.choices(
             range(24), [1, 1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 6, 7, 6, 6, 6, 7, 8, 9, 10, 10, 8, 5, 2]
         )[0]
@@ -480,6 +594,15 @@ class Generator:
         return max(first, min(stamp, dt.datetime.combine(END, dt.time(23, 59, 59), UTC)))
 
     def pick_customer(self, region_id: int, ordered_at: dt.datetime) -> Customer:
+        """Pick the buyer of an order: often a returning customer, else a new one.
+
+        Args:
+            region_id: Region of the order.
+            ordered_at: Time of the order.
+
+        Returns:
+            The customer.
+        """
         pool = self.customers_by_region[region_id]
         if pool and self.rng.random() < min(0.66, 0.2 + len(pool) / 3000):
             # Repeat buyers: recent customers are more likely to come back.
@@ -492,12 +615,21 @@ class Generator:
         return self.new_customer(region_id, min(signup, ordered_at))
 
     def available_products(self, day: dt.date) -> tuple[list[Product], list[float]]:
+        """Return the products on sale on a day and their popularity weights.
+
+        Args:
+            day: The day.
+
+        Returns:
+            The products and one weight per product.
+        """
         products = [
             p for p in self.products if p.launched_on <= day and (p.discontinued_on is None or day <= p.discontinued_on)
         ]
         return products, [p.weight for p in products]
 
     def orders(self) -> None:
+        """Write orders, order items, payments, refunds and shipments, day by day."""
         orders = self.t.add(
             "orders",
             [
@@ -727,6 +859,7 @@ class Generator:
 
     # ---- subscriptions --------------------------------------------------------------------------------------
     def subscriptions(self) -> None:
+        """Write the subscriptions and their invoices."""
         subs = self.t.add(
             "subscriptions",
             ["id", "customer_id", "region_id", "plan_id", "started_at", "cancelled_at", "status", "currency_code"],
@@ -810,6 +943,7 @@ class Generator:
 
     # ---- support tickets ------------------------------------------------------------------------------------
     def tickets(self) -> None:
+        """Write the support tickets, including the one with the planted prompt injection."""
         rows = self.t.add(
             "support_tickets",
             [
@@ -942,8 +1076,11 @@ class Generator:
         )
 
     def _add_region_scope(self) -> None:
-        """Every table that row-level security scopes carries region_id (the usual tenant-column pattern), so a policy
-        is a column check rather than a join per row."""
+        """Return the tables that row-level security scopes by region.
+
+        Every table that row-level security scopes carries region_id (the usual tenant-column pattern), so a policy
+        is a column check rather than a join per row.
+        """
         order_region = {row[0]: row[2] for row in self.t.rows["orders"]}
         sub_region = {row[0]: row[2] for row in self.t.rows["subscriptions"]}
         invoice_region = {row[0]: sub_region[row[1]] for row in self.t.rows["invoices"]}
@@ -960,6 +1097,11 @@ class Generator:
             self.t.columns[table].append("region_id")
 
     def build(self) -> Tables:
+        """Generate every table.
+
+        Returns:
+            The tables, their columns and rows.
+        """
         self.reference()
         self.fx_rates()
         self.product_catalog()
@@ -995,4 +1137,13 @@ class Generator:
 
 
 def generate(seed: int = 42, scale: float = 1.0) -> Tables:
+    """Generate the Lumora database.
+
+    Args:
+        seed: Seed of the random generator.
+        scale: Volume factor.
+
+    Returns:
+        The tables, their columns and rows.
+    """
     return Generator(seed, scale).build()

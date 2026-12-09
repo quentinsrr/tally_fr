@@ -1,6 +1,8 @@
 """Optional cloud embeddings for schema retrieval (OpenRouter's /embeddings, e.g. liquid/lfm-2.5-embedding-350m:free).
+
 Off by default: BM25 plus the semantic layer's synonyms is the default retriever. Vectors are cached on disk and every
-request is recorded in the call ledger; the free-only guard applies."""
+request is recorded in the call ledger; the free-only guard applies.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +20,8 @@ from tally.llm.openai_compat import OPENROUTER_HEADERS, _json_or_error
 
 
 class OpenRouterEmbedder:
+    """Embeds texts through the OpenRouter embeddings endpoint, with a cache."""
+
     def __init__(
         self,
         *,
@@ -49,6 +53,14 @@ class OpenRouterEmbedder:
         return self.cache_dir / "embeddings" / key[:2] / f"{key}.json"
 
     def __call__(self, texts: list[str]) -> list[list[float]]:
+        """Embed texts (cached ones are not sent again).
+
+        Args:
+            texts: The texts.
+
+        Returns:
+            One vector per text.
+        """
         vectors: dict[int, list[float]] = {}
         missing: list[int] = []
         for i, text in enumerate(texts):

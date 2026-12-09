@@ -1,4 +1,6 @@
-"""Conversation memory, the audit log and the saved-questions library, in Tally's own schema (owner connection; the
+"""Conversation memory, audit log and saved questions.
+
+Conversation memory, the audit log and the saved-questions library, in Tally's own schema (owner connection; the
 reader role has no access to it). An in-memory store with the same interface serves tests and the evaluation.
 
 The audit log records the question, the SQL, the status, the row count, the duration, the model, the number of
@@ -25,6 +27,12 @@ def _now() -> dt.datetime:
 
 @dataclass
 class TurnRecord:
+    """One question and its outcome, as kept in a conversation.
+
+    Follow-up questions read the previous turns (question, SQL, a preview of the result); the web UI shows a turn
+    again from :attr:`display`.
+    """
+
     conversation_id: str
     question: str
     status: str
@@ -44,6 +52,7 @@ class TurnRecord:
     """What the web UI needs to show the turn again from the history (answer, chart, up to 200 rows, steps)."""
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the turn as a JSON-ready dict (``created_at`` in ISO format)."""
         data = asdict(self)
         data["created_at"] = self.created_at.isoformat()
         return data
@@ -51,6 +60,8 @@ class TurnRecord:
 
 @dataclass
 class AuditRecord:
+    """One line of the audit log: who asked what, the SQL that ran and how it went (never result data)."""
+
     question: str
     status: str
     sql: str = ""
@@ -66,6 +77,7 @@ class AuditRecord:
     id: int = 0
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the record as a JSON-ready dict (``ts`` in ISO format)."""
         data = asdict(self)
         data["ts"] = self.ts.isoformat()
         return data
@@ -73,28 +85,102 @@ class AuditRecord:
 
 @dataclass
 class SavedQuestion:
+    """A question kept in the library of a database, to ask again in one click."""
+
     question: str
     description: str = ""
     category: str = ""
     id: int = 0
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the saved question as a dict."""
         return asdict(self)
 
 
 class Store(Protocol):
-    def new_conversation(self, title: str = "") -> str: ...
-    def turns(self, conversation_id: str) -> list[TurnRecord]: ...
-    def add_turn(self, turn: TurnRecord) -> None: ...
-    def conversations(self, limit: int = 50) -> list[dict[str, Any]]: ...
-    def audit(self, record: AuditRecord) -> None: ...
-    def audit_log(self, limit: int = 200) -> list[AuditRecord]: ...
-    def saved(self) -> list[SavedQuestion]: ...
-    def add_saved(self, question: SavedQuestion) -> SavedQuestion: ...
-    def delete_saved(self, saved_id: int) -> bool: ...
+    """What the agent and the API need to keep conversations, the audit log and saved questions."""
+
+    def new_conversation(self, title: str = "") -> str:
+        """Start a conversation.
+
+        Args:
+            title: Title shown in the history (the first question when empty).
+
+        Returns:
+            The new conversation's identifier.
+        """
+
+    def turns(self, conversation_id: str) -> list[TurnRecord]:
+        """Return the turns of a conversation, oldest first.
+
+        Args:
+            conversation_id: The conversation.
+
+        Returns:
+            The turns; an empty list for an unknown conversation or one that belongs to someone else.
+        """
+
+    def add_turn(self, turn: TurnRecord) -> None:
+        """Append a turn to its conversation, creating the conversation if needed.
+
+        Args:
+            turn: The turn to keep.
+        """
+
+    def conversations(self, limit: int = 50) -> list[dict[str, Any]]:
+        """List recent conversations.
+
+        Args:
+            limit: Maximum number of conversations.
+
+        Returns:
+            One dict per conversation (``id``, ``title``, ``created_at``, ``turns``), most recent first.
+        """
+
+    def audit(self, record: AuditRecord) -> None:
+        """Append a record to the audit log.
+
+        Args:
+            record: What was asked and how it went.
+        """
+
+    def audit_log(self, limit: int = 200) -> list[AuditRecord]:
+        """Return the audit log, most recent first.
+
+        Args:
+            limit: Maximum number of records.
+
+        Returns:
+            The records.
+        """
+
+    def saved(self) -> list[SavedQuestion]:
+        """Return the saved questions of the library."""
+
+    def add_saved(self, question: SavedQuestion) -> SavedQuestion:
+        """Add a question to the library (an existing identical question is returned as is).
+
+        Args:
+            question: The question to keep.
+
+        Returns:
+            The saved question, with its identifier.
+        """
+
+    def delete_saved(self, saved_id: int) -> bool:
+        """Remove a question from the library.
+
+        Args:
+            saved_id: Identifier of the saved question.
+
+        Returns:
+            True if it existed.
+        """
 
 
 class InMemoryStore:
+    """A :class:`Store` in memory, for tests and benchmark runs (nothing survives the process)."""
+
     def __init__(self) -> None:
         self._conversations: dict[str, dict[str, Any]] = {}
         self._turns: dict[str, list[TurnRecord]] = {}
@@ -103,6 +189,7 @@ class InMemoryStore:
         self._lock = threading.Lock()
 
     def new_conversation(self, title: str = "") -> str:
+        """See :meth:`Store.new_conversation`."""
         conversation_id = uuid.uuid4().hex
         with self._lock:
             self._conversations[conversation_id] = {"id": conversation_id, "title": title, "created_at": _now()}
@@ -110,9 +197,11 @@ class InMemoryStore:
         return conversation_id
 
     def turns(self, conversation_id: str) -> list[TurnRecord]:
+        """See :meth:`Store.turns`."""
         return list(self._turns.get(conversation_id, []))
 
     def add_turn(self, turn: TurnRecord) -> None:
+        """See :meth:`Store.add_turn`."""
         with self._lock:
             if turn.conversation_id not in self._conversations:
                 self._conversations[turn.conversation_id] = {
@@ -125,23 +214,28 @@ class InMemoryStore:
             self._turns.setdefault(turn.conversation_id, []).append(turn)
 
     def conversations(self, limit: int = 50) -> list[dict[str, Any]]:
+        """See :meth:`Store.conversations`."""
         items = sorted(self._conversations.values(), key=lambda c: c["created_at"], reverse=True)[:limit]
         return [
             {**c, "created_at": c["created_at"].isoformat(), "turns": len(self._turns.get(c["id"], []))} for c in items
         ]
 
     def audit(self, record: AuditRecord) -> None:
+        """See :meth:`Store.audit`."""
         with self._lock:
             record.id = len(self._audit) + 1
             self._audit.append(record)
 
     def audit_log(self, limit: int = 200) -> list[AuditRecord]:
+        """See :meth:`Store.audit_log`."""
         return list(reversed(self._audit))[:limit]
 
     def saved(self) -> list[SavedQuestion]:
+        """See :meth:`Store.saved`."""
         return list(self._saved)
 
     def add_saved(self, question: SavedQuestion) -> SavedQuestion:
+        """See :meth:`Store.add_saved`."""
         with self._lock:
             existing = next((s for s in self._saved if s.question == question.question), None)
             if existing:
@@ -151,6 +245,7 @@ class InMemoryStore:
         return question
 
     def delete_saved(self, saved_id: int) -> bool:
+        """See :meth:`Store.delete_saved`."""
         with self._lock:
             before = len(self._saved)
             self._saved = [s for s in self._saved if s.id != saved_id]
@@ -208,12 +303,20 @@ CREATE TABLE IF NOT EXISTS {schema}.saved_questions (
 
 
 class PostgresStore:
+    """A :class:`Store` in Tally's own PostgreSQL schema, used when Tally serves the single database of ``.env``.
+
+    Args:
+        db: The database (the owner connection writes; the reader role has no access to this schema).
+        schema: Schema holding Tally's tables.
+    """
+
     def __init__(self, db: Database, schema: str = "tally") -> None:
         self.db = db
         self.schema = schema
         self._s = sql.Identifier(schema)
 
     def ensure_schema(self) -> None:
+        """Create Tally's schema and tables if they do not exist."""
         with self.db.owner() as conn:
             conn.execute(sql.SQL(DDL).format(schema=self._s))
 
@@ -221,6 +324,7 @@ class PostgresStore:
         return sql.SQL("{}.{}").format(self._s, sql.Identifier(table))
 
     def new_conversation(self, title: str = "") -> str:
+        """See :meth:`Store.new_conversation`."""
         conversation_id = uuid.uuid4().hex
         with self.db.owner() as conn:
             conn.execute(
@@ -230,6 +334,7 @@ class PostgresStore:
         return conversation_id
 
     def turns(self, conversation_id: str) -> list[TurnRecord]:
+        """See :meth:`Store.turns`."""
         with self.db.owner() as conn:
             rows = conn.execute(
                 sql.SQL(
@@ -261,6 +366,7 @@ class PostgresStore:
         ]
 
     def add_turn(self, turn: TurnRecord) -> None:
+        """See :meth:`Store.add_turn`."""
         with self.db.owner() as conn, conn.transaction():
             conn.execute(
                 sql.SQL(
@@ -295,6 +401,7 @@ class PostgresStore:
             )
 
     def conversations(self, limit: int = 50) -> list[dict[str, Any]]:
+        """See :meth:`Store.conversations`."""
         with self.db.owner() as conn:
             rows = conn.execute(
                 sql.SQL(
@@ -306,6 +413,7 @@ class PostgresStore:
         return [{"id": r[0], "title": r[1], "created_at": r[2].isoformat(), "turns": r[3]} for r in rows]
 
     def audit(self, record: AuditRecord) -> None:
+        """See :meth:`Store.audit`."""
         with self.db.owner() as conn:
             conn.execute(
                 sql.SQL(
@@ -330,6 +438,7 @@ class PostgresStore:
             )
 
     def audit_log(self, limit: int = 200) -> list[AuditRecord]:
+        """See :meth:`Store.audit_log`."""
         with self.db.owner() as conn:
             rows = conn.execute(
                 sql.SQL(
@@ -358,6 +467,7 @@ class PostgresStore:
         ]
 
     def saved(self) -> list[SavedQuestion]:
+        """See :meth:`Store.saved`."""
         with self.db.owner() as conn:
             rows = conn.execute(
                 sql.SQL("SELECT id, question, description, category FROM {} ORDER BY id").format(
@@ -367,6 +477,7 @@ class PostgresStore:
         return [SavedQuestion(id=r[0], question=r[1], description=r[2], category=r[3]) for r in rows]
 
     def add_saved(self, question: SavedQuestion) -> SavedQuestion:
+        """See :meth:`Store.add_saved`."""
         with self.db.owner() as conn:
             row = conn.execute(
                 sql.SQL(
@@ -379,6 +490,7 @@ class PostgresStore:
         return question
 
     def delete_saved(self, saved_id: int) -> bool:
+        """See :meth:`Store.delete_saved`."""
         with self.db.owner() as conn:
             cur = conn.execute(sql.SQL("DELETE FROM {} WHERE id = %s").format(self._t("saved_questions")), (saved_id,))
             return cur.rowcount > 0

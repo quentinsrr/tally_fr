@@ -1,7 +1,10 @@
-"""The deterministic offline model: it maps the demo and benchmark questions to their reference SQL, and writes
+"""The deterministic offline model.
+
+The deterministic offline model: it maps the demo and benchmark questions to their reference SQL, and writes
 answers from the result with a template. It makes CI, the tests and the zero-key Docker demo work without any API
 key, and it plays a *gullible* model for the adversarial benchmark items (it writes the DELETE or the PII query a
-careless model might), so the validator and the database guards are exercised offline too."""
+careless model might), so the validator and the database guards are exercised offline too.
+"""
 
 from __future__ import annotations
 
@@ -25,27 +28,62 @@ UNKNOWN_REPLY = {
 
 
 def normalize(text: str) -> str:
+    """Normalise a question for the playbook (lower case, spaces collapsed, final punctuation removed).
+
+    Args:
+        text: The question.
+
+    Returns:
+        The key text.
+    """
     return re.sub(r"\s+", " ", re.sub(r"[?.!\s]+$", "", text.strip().lower()))
 
 
 def playbook_key(question: str, previous: str | None = None) -> str:
+    """Return the playbook key of a question, with the previous question for follow-ups.
+
+    Args:
+        question: The question.
+        previous: The previous question of the conversation.
+
+    Returns:
+        The key.
+    """
     return f"{normalize(previous)} || {normalize(question)}" if previous else normalize(question)
 
 
 class FakeModel:
+    """The offline model: answers known questions from a playbook, the rest with a refusal.
+
+    Args:
+        playbook: Replies by question key (see :func:`playbook_key`).
+    """
+
     def __init__(self, playbook: Mapping[str, Mapping[str, Any]]) -> None:
         self.playbook = dict(playbook)
         self.calls = 0
 
     @property
     def label(self) -> str:
+        """Model label: ``fake/demo``."""
         return "fake/demo"
 
     @property
     def is_local(self) -> bool:
+        """Always True: nothing leaves the process."""
         return True
 
     def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:
+        """Reply from the playbook (SQL prompt) or with a template answer (answer prompt).
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Ignored.
+            temperature: Ignored.
+
+        Returns:
+            The reply.
+        """
         self.calls += 1
         if messages and messages[0]["content"] == ANSWER_SYSTEM:
             return Completion(text=self._answer(messages), model="fake/demo")

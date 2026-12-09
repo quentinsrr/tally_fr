@@ -18,9 +18,12 @@ from tally.schema.semantic import Ambiguity, AmbiguityOption, SemanticLayer
 
 @dataclass(frozen=True)
 class PendingClarification:
+    """An ambiguity the user must settle before Tally writes the SQL."""
+
     ambiguity: Ambiguity
 
     def to_dict(self) -> dict[str, object]:
+        """Return the question to ask, with its choices, as a dict."""
         return {
             "id": self.ambiguity.id,
             "question": self.ambiguity.question,
@@ -36,6 +39,17 @@ def pending_ambiguities(
     history: Iterable[str] = (),
     resolved: Mapping[str, str] | None = None,
 ) -> list[Ambiguity]:
+    """Return the ambiguities of the layer that the question raises and that are not settled yet.
+
+    Args:
+        question: The question.
+        layer: The semantic layer.
+        history: Earlier questions of the conversation.
+        resolved: Choices already made, by ambiguity id.
+
+    Returns:
+        The pending ambiguities.
+    """
     resolved = resolved or {}
     earlier = list(history)
     pending: list[Ambiguity] = []
@@ -70,6 +84,15 @@ _FILLER = frozenset({"by", "the", "in", "of", "a", "an", "has", "starts", "feb",
 
 
 def clarified_texts(layer: SemanticLayer, resolved: Mapping[str, str]) -> list[str]:
+    """Turn the user's choices into texts added to the prompt.
+
+    Args:
+        layer: The semantic layer.
+        resolved: Choices by ambiguity id.
+
+    Returns:
+        The texts.
+    """
     texts: list[str] = []
     for ambiguity_id, value in resolved.items():
         ambiguity = layer.ambiguity(ambiguity_id)
@@ -80,6 +103,14 @@ def clarified_texts(layer: SemanticLayer, resolved: Mapping[str, str]) -> list[s
 
 
 def assumed_defaults(pending: Iterable[Ambiguity]) -> tuple[dict[str, str], list[str]]:
+    """Choose the default of each pending ambiguity.
+
+    Args:
+        pending: The ambiguities.
+
+    Returns:
+        The choices by id, and notes telling the user what was assumed.
+    """
     chosen: dict[str, str] = {}
     notes: list[str] = []
     for ambiguity in pending:

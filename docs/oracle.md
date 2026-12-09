@@ -29,7 +29,7 @@ refuse plans estimated too large (`TALLY_MAX_PLAN_ROWS`, `TALLY_MAX_PLAN_COST`).
 
 ## 2. Settings (.env)
 
-```dotenv
+```ini
 TALLY_DB_DIALECT=oracle
 TALLY_READER_DATABASE_URL=oracle://tally_reader:a-long-random-password@db-host:1521/SERVICE_NAME
 # The schema that owns the tables (unqualified names in the SQL resolve to it).

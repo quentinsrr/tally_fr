@@ -1,5 +1,8 @@
-"""Schema introspection: tables, columns, types, keys, foreign keys, row counts and sample values, merged with the
-semantic layer into one catalog that retrieval, prompting and validation share."""
+"""Schema introspection merged with the semantic layer.
+
+Schema introspection: tables, columns, types, keys, foreign keys, row counts and sample values, merged with the
+semantic layer into one catalog that retrieval, prompting and validation share.
+"""
 
 from __future__ import annotations
 
@@ -19,6 +22,8 @@ MAX_SAMPLE_DISTINCT = 25
 
 @dataclass
 class ColumnInfo:
+    """A column as Tally knows it: type, keys, personal-data flag, description and sample values."""
+
     name: str
     type: str
     nullable: bool = True
@@ -32,6 +37,8 @@ class ColumnInfo:
 
 @dataclass
 class TableInfo:
+    """A table or semantic view: its columns, row count, description, synonyms and notes for the model."""
+
     name: str
     columns: list[ColumnInfo]
     row_count: int = 0
@@ -44,15 +51,26 @@ class TableInfo:
     """Semantic views only: the SELECT that Tally expands as a CTE."""
 
     def column(self, name: str) -> ColumnInfo | None:
+        """Return a column by name.
+
+        Args:
+            name: Column name.
+
+        Returns:
+            The column, or None.
+        """
         return next((c for c in self.columns if c.name == name), None)
 
     @property
     def visible_columns(self) -> list[ColumnInfo]:
+        """Columns the model may see (personal-data columns removed)."""
         return [c for c in self.columns if not c.pii]
 
 
 @dataclass
 class Catalog:
+    """Everything Tally knows about a database: tables, semantic views, joins and the semantic layer."""
+
     tables: dict[str, TableInfo]
     views: dict[str, TableInfo]
     layer: SemanticLayer = EMPTY_LAYER
@@ -60,18 +78,25 @@ class Catalog:
 
     @property
     def pii(self) -> dict[str, set[str]]:
+        """Return the personal-data columns of each table that has some."""
         return {
             t.name: {c.name for c in t.columns if c.pii} for t in self.tables.values() if any(c.pii for c in t.columns)
         }
 
     def sqlglot_schema(self) -> dict[str, dict[str, str]]:
-        """Base tables only (views are expanded into CTEs before validation); PII columns included so that they
-        resolve - and are then refused - instead of looking like typos."""
+        """Return the tables the validator may resolve.
+
+        Base tables only (views are expanded into CTEs before validation); PII columns included so that they
+        resolve - and are then refused - instead of looking like typos.
+        """
         return {t.name: {c.name: c.type for c in t.columns} for t in self.tables.values()}
 
     def without_semantic_layer(self) -> Catalog:
-        """The ablation: introspected names, types, keys, row counts and samples only - no descriptions, synonyms,
-        metrics, rules or semantic views. PII flags stay (they are a safety setting, not semantics)."""
+        """Return the catalog without the semantic layer (ablation).
+
+        The ablation: introspected names, types, keys, row counts and samples only - no descriptions, synonyms,
+        metrics, rules or semantic views. PII flags stay (they are a safety setting, not semantics).
+        """
         tables = {
             name: TableInfo(
                 name=t.name,
@@ -95,6 +120,7 @@ class Catalog:
         return Catalog(tables=tables, views={}, layer=EMPTY_LAYER, joins=fk_joins)
 
     def to_json(self) -> dict[str, Any]:
+        """Return the catalog as JSON-ready data (for the schema API and the cache file)."""
         return {
             "tables": [asdict(t) for t in self.tables.values()],
             "views": [asdict(v) for v in self.views.values()],
@@ -102,11 +128,26 @@ class Catalog:
         }
 
     def save(self, path: Path) -> None:
+        """Write the catalog to a JSON file.
+
+        Args:
+            path: Destination file.
+        """
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(self.to_json(), indent=1, default=str), encoding="utf-8")
 
     @classmethod
     def from_json(cls, data: dict[str, Any], layer: SemanticLayer = EMPTY_LAYER) -> Catalog:
+        """Rebuild a catalog from :meth:`to_json` data.
+
+        Args:
+            data: The JSON data.
+            layer: The semantic layer to attach.
+
+        Returns:
+            The catalog.
+        """
+
         def table(raw: dict[str, Any]) -> TableInfo:
             columns = [ColumnInfo(**c) for c in raw.pop("columns")]
             return TableInfo(columns=columns, **raw)
@@ -127,8 +168,11 @@ def introspect(
     view_sample_values: dict[str, dict[str, list[str]]] | None = None,
     sample_values: bool = True,
 ) -> Catalog:
-    """Read the data schema with the owner connection. Only tables the reader role may SELECT from are included,
-    and columns the reader may not select are marked PII (the database's grants are the source of truth)."""
+    """Read the data schema with the owner connection.
+
+    Only tables the reader role may SELECT from are included, and columns the reader may not select are marked PII (the
+    database's grants are the source of truth).
+    """
     rows = conn.execute(
         """
         SELECT c.table_name, c.column_name, c.data_type, c.is_nullable = 'YES',
@@ -255,8 +299,11 @@ def _add_samples(conn: psycopg.Connection, schema: str, info: TableInfo, layer: 
 
 
 def view_column_types(conn: psycopg.Connection, layer: SemanticLayer) -> dict[str, list[tuple[str, str]]]:
-    """Output column names and types of each semantic view, from a LIMIT 0 run (as the reader, in a read-only
-    transaction, so a broken view definition fails here rather than in front of a user)."""
+    """Read the output columns and types of the semantic views.
+
+    Output column names and types of each semantic view, from a LIMIT 0 run (as the reader, in a read-only
+    transaction, so a broken view definition fails here rather than in front of a user).
+    """
     result: dict[str, list[tuple[str, str]]] = {}
     for name, view in layer.semantic_views.items():
         with conn.transaction(), conn.cursor() as cur:
@@ -313,8 +360,11 @@ def table_of(reference: str) -> str:
 
 
 def schema_layer(layer: SemanticLayer, schema: str) -> SemanticLayer:
-    """The part of `layer` about one extra schema, with its "schema." prefix removed, to introspect that schema
-    with the single-schema functions. Semantic views, metrics and rules stay with the primary schema."""
+    """Return the part of the layer about one extra schema.
+
+    The part of `layer` about one extra schema, with its "schema." prefix removed, to introspect that schema
+    with the single-schema functions. Semantic views, metrics and rules stay with the primary schema.
+    """
     prefix = f"{schema}."
     tables = {name[len(prefix) :]: meta for name, meta in layer.tables.items() if name.startswith(prefix)}
     joins = [
@@ -326,8 +376,11 @@ def schema_layer(layer: SemanticLayer, schema: str) -> SemanticLayer:
 
 
 def merge_schemas(primary: Catalog, extras: dict[str, Catalog], layer: SemanticLayer) -> Catalog:
-    """One catalog for several schemas: the primary schema's tables keep their bare name, the others become
-    "schema.table" (what the SQL must write). Joins of the layer between schemas are added once both sides exist."""
+    """Merge the catalogs of several schemas into one.
+
+    One catalog for several schemas: the primary schema's tables keep their bare name, the others become
+    "schema.table" (what the SQL must write). Joins of the layer between schemas are added once both sides exist.
+    """
     tables = dict(primary.tables)
     joins = set(primary.joins)
     for schema, catalog in extras.items():

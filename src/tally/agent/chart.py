@@ -31,6 +31,8 @@ MAX_PIE = 6
 
 @dataclass
 class ChartSpec:
+    """The chart recommended for a result."""
+
     type: str  # kpi | line | bar | grouped_bar | stacked_bar | pie | table
     reason: str
     x: str | None = None
@@ -42,6 +44,7 @@ class ChartSpec:
     title: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the spec as a JSON-ready dict."""
         return asdict(self)
 
 
@@ -75,6 +78,16 @@ def _label(value: Any) -> str:
 
 
 def recommend_chart(columns: Sequence[str], types: Sequence[str], rows: Sequence[Sequence[Any]]) -> ChartSpec:
+    """Pick a chart from the shape of a result (KPI, line, bars, pie or table).
+
+    Args:
+        columns: Column names.
+        types: Column types.
+        rows: The rows.
+
+    Returns:
+        The spec.
+    """
     if not rows:
         return ChartSpec("table", "no rows")
     roles = [_role(c, t, [r[i] for r in rows]) for i, (c, t) in enumerate(zip(columns, types, strict=True))]

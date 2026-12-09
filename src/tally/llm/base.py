@@ -8,12 +8,16 @@ from typing import Literal, Protocol, TypedDict
 
 
 class Message(TypedDict):
+    """A chat message."""
+
     role: Literal["system", "user", "assistant"]
     content: str
 
 
 @dataclass(frozen=True)
 class Completion:
+    """A model's reply, with the model that actually answered and the token counts."""
+
     text: str
     model: str
     """The model that actually answered (OpenRouter may route to a fallback)."""
@@ -44,10 +48,12 @@ class PolicyViolationError(LLMError):
 
 
 class BudgetExceededError(LLMError):
-    pass
+    """The hard budget of real calls is spent."""
 
 
 class ChatModel(Protocol):
+    """A chat model: local, cloud or the offline demo model."""
+
     @property
     def label(self) -> str:
         """Provider and model, e.g. "openrouter/nvidia/nemotron-3-super-120b-a12b:free"."""
@@ -58,4 +64,17 @@ class ChatModel(Protocol):
         """True when no request leaves the process (the fake model)."""
         ...
 
-    def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion: ...
+    def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:
+        """Ask the model.
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Reply length limit.
+            temperature: Sampling temperature.
+
+        Returns:
+            The reply.
+
+        Raises:
+            LLMError: The call failed.
+        """

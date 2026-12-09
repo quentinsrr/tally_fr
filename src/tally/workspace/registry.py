@@ -38,6 +38,17 @@ def connection_settings(base: Settings, connection: Connection) -> Settings:
 
 
 def connection_layer(connection: Connection) -> SemanticLayer:
+    """Return the semantic layer of a connection (empty layer when none was written).
+
+    Args:
+        connection: The connection.
+
+    Returns:
+        The layer.
+
+    Raises:
+        ValueError: The layer's dialect differs from the connection's.
+    """
     layer = parse_semantic_layer(connection.layer_yaml) if connection.layer_yaml.strip() else EMPTY_LAYER
     if layer.dialect != connection.dialect:
         layer = layer.model_copy(update={"dialect": connection.dialect})
@@ -65,6 +76,13 @@ def connection_from_settings(settings: Settings, connection_id: str, name: str, 
 
 
 class Workspace:
+    """Every database of the application, with their services built on demand.
+
+    Args:
+        settings: Base settings.
+        appdb: The application database (opened from the settings when None).
+    """
+
     def __init__(self, settings: Settings, appdb: AppDatabase | None = None) -> None:
         self.base_settings = settings
         """.env; `settings` = .env with the overrides saved from the Settings screen."""
@@ -86,6 +104,7 @@ class Workspace:
         self._guard = threading.Lock()
 
     def default_id(self) -> str | None:
+        """Identifier of the first connection, or None."""
         connections = self.appdb.connections()
         return connections[0].id if connections else None
 
@@ -152,6 +171,7 @@ class Workspace:
         }
 
     def close(self) -> None:
+        """Close the services of every database."""
         with self._guard:
             services, self._services = list(self._services.values()), {}
         for item in services:
@@ -188,8 +208,11 @@ UNION ALL SELECT 'OWNER OF ' || tablename FROM pg_tables WHERE schemaname = %(sc
 
 
 def _probe(connection: Connection, timeout_s: int = 10) -> list[str]:
-    """One direct connection (a wrong password or host fails at once: a pool would keep retrying), and what the
-    account could change in the database. Tally runs every query read-only anyway; the account is the last guard."""
+    """Connect once and report what the account may change.
+
+    One direct connection (a wrong password or host fails at once: a pool would keep retrying), and what the
+    account could change in the database. Tally runs every query read-only anyway; the account is the last guard.
+    """
     if connection.dialect == "oracle":
         import oracledb
 

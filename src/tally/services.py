@@ -38,6 +38,8 @@ log = get_logger(__name__)
 
 @dataclass
 class Services:
+    """Everything a request needs for one database: settings, database, catalog, validator, store, agent."""
+
     settings: Settings
     db: Database | OracleDatabase
     layer: SemanticLayer
@@ -50,10 +52,19 @@ class Services:
     agent: Agent
 
     def close(self) -> None:
+        """Close the database connections."""
         self.db.close()
 
 
 def load_layer(settings: Settings) -> SemanticLayer:
+    """Load the semantic layer of the settings (an empty layer when there is no file).
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        The layer.
+    """
     if settings.semantic_layer_file.exists():
         return load_semantic_layer(settings.semantic_layer_file)
     log.warning("semantic_layer.missing", path=str(settings.semantic_layer_file))
@@ -61,6 +72,16 @@ def load_layer(settings: Settings) -> SemanticLayer:
 
 
 def build_catalog(db: Database, settings: Settings, layer: SemanticLayer) -> Catalog:
+    """Introspect the database and merge it with the semantic layer.
+
+    Args:
+        db: The database.
+        settings: The settings.
+        layer: The semantic layer.
+
+    Returns:
+        The catalog.
+    """
     with db.reader() as reader:
         view_types = view_column_types(reader, layer)
         samples = view_samples(reader, layer, view_types)
@@ -98,6 +119,15 @@ def _introspect_oracle_all(conn: Any, settings: Settings, layer: SemanticLayer) 
 
 
 def playbook_loader(settings: Settings) -> Any:
+    """Return a function that loads the offline model's playbook from the benchmark file, when it exists.
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        The loader.
+    """
+
     def load() -> dict[str, dict[str, Any]]:
         if settings.benchmark_file.exists():
             return build_playbook(load_benchmark(settings.benchmark_file))
@@ -107,6 +137,14 @@ def playbook_loader(settings: Settings) -> Any:
 
 
 def agent_config(settings: Settings) -> AgentConfig:
+    """Build the agent's configuration from the settings.
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        The configuration.
+    """
     return AgentConfig(
         clarify_policy=settings.clarify_policy,
         max_corrections=settings.max_corrections,
@@ -151,6 +189,14 @@ def make_agent(
 
 
 def build_embedder(settings: Settings) -> EmbedFn | None:
+    """Build the embedding function for retrieval, if embeddings are on.
+
+    Args:
+        settings: The settings.
+
+    Returns:
+        The function, or None.
+    """
     if settings.embeddings == "off":
         return None
     if settings.embeddings == "ollama":

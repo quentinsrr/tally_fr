@@ -1,5 +1,8 @@
-"""The semantic layer: table and column descriptions, business rules, metrics, synonyms, join paths, ambiguous terms and
-semantic views, loaded from YAML and validated (unknown keys fail at load time)."""
+"""The semantic layer, loaded from YAML and validated.
+
+The semantic layer: table and column descriptions, business rules, metrics, synonyms, join paths, ambiguous terms and
+semantic views, loaded from YAML and validated (unknown keys fail at load time).
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,8 @@ class _Strict(BaseModel):
 
 
 class ColumnMeta(_Strict):
+    """What the layer says about a column: its meaning and whether it holds personal data."""
+
     description: str = ""
     pii: bool = False
     sample: bool = True
@@ -25,6 +30,8 @@ class ColumnMeta(_Strict):
 
 
 class TableMeta(_Strict):
+    """What the layer says about a table: description, synonyms, notes for the model, exposure and columns."""
+
     description: str = ""
     synonyms: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
@@ -41,6 +48,8 @@ class TableMeta(_Strict):
 
 
 class SemanticView(_Strict):
+    """A reviewed SQL building block the model selects from like a table (expanded into a CTE before validation)."""
+
     description: str
     synonyms: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
@@ -49,6 +58,8 @@ class SemanticView(_Strict):
 
 
 class Metric(_Strict):
+    """A named calculation the model must reuse as written (e.g. revenue = ``SUM(amount)`` over paid orders)."""
+
     description: str
     synonyms: list[str] = Field(default_factory=list)
     view: str | None = None
@@ -56,6 +67,8 @@ class Metric(_Strict):
 
 
 class AmbiguityOption(_Strict):
+    """One meaning of an ambiguous term, offered as a button."""
+
     value: str
     label: str
     clarifies: str
@@ -63,6 +76,11 @@ class AmbiguityOption(_Strict):
 
 
 class Ambiguity(_Strict):
+    """A term whose meanings give different numbers (gross or net revenue...): asked about before answering.
+
+    Regular expressions decide when it is triggered and when the question already settles it.
+    """
+
     id: str
     description: str
     triggers: list[str]
@@ -83,28 +101,65 @@ class Ambiguity(_Strict):
         return self
 
     def triggered_by(self, text: str) -> bool:
+        """Tell whether the text uses the ambiguous term.
+
+        Args:
+            text: The question.
+
+        Returns:
+            True if a trigger pattern matches.
+        """
         return _matches(self.triggers, text)
 
     def resolved_in(self, text: str) -> bool:
+        """Tell whether the text already settles the ambiguity.
+
+        Args:
+            text: The question.
+
+        Returns:
+            True if a resolving pattern matches.
+        """
         return _matches(self.resolved_by, text)
 
     def option(self, value: str) -> AmbiguityOption | None:
+        """Return an option by value.
+
+        Args:
+            value: The option's value.
+
+        Returns:
+            The option, or None.
+        """
         return next((o for o in self.options if o.value == value), None)
 
 
 def strip_accents(text: str) -> str:
+    """Remove accents (``période`` -> ``periode``).
+
+    Args:
+        text: Any text.
+
+    Returns:
+        The text without combining marks.
+    """
     return "".join(ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch))
 
 
 def _matches(patterns: list[str], text: str) -> bool:
-    """Patterns are searched in the lower-cased text, with and without its accents, so "periode" in a pattern
-    matches "période" in a question, and "séjour" still matches "séjour"."""
+    """Tell whether a pattern matches the text, with or without accents.
+
+    Patterns are searched in the lower-cased text, with and without its accents, so "periode" in a pattern
+    matches "période" in a question, and "séjour" still matches "séjour".
+    """
     lowered = text.lower()
     variants = {lowered, strip_accents(lowered)}
     return any(re.search(p, v) for p in patterns for v in variants)
 
 
 class Reporting(_Strict):
+    """How answers are written: time zone, currency, language and the pinned "today"."""
+
     timezone: str = "UTC"
     currency: str = ""
     """ISO code of the amounts (EUR, USD...). When set, an answer naming another currency is sent back."""
@@ -116,10 +171,14 @@ class Reporting(_Strict):
 
 
 class FunctionPolicy(_Strict):
+    """Functions allowed in the SQL on top of the validator's built-in list."""
+
     allow: list[str] = Field(default_factory=list)
 
 
 class SemanticLayer(_Strict):
+    """The semantic layer of a database: everything the model reads besides the introspected schema."""
+
     version: int = 1
     company: str = ""
     description: str = ""
@@ -150,6 +209,7 @@ class SemanticLayer(_Strict):
 
     @cached_property
     def pii_columns(self) -> dict[str, set[str]]:
+        """Return the personal-data columns of each table."""
         return {
             table: {name for name, col in meta.columns.items() if col.pii}
             for table, meta in self.tables.items()
@@ -157,6 +217,14 @@ class SemanticLayer(_Strict):
         }
 
     def ambiguity(self, ambiguity_id: str) -> Ambiguity | None:
+        """Return an ambiguous term by identifier.
+
+        Args:
+            ambiguity_id: Its ``id``.
+
+        Returns:
+            The ambiguity, or None.
+        """
         return next((a for a in self.ambiguities if a.id == ambiguity_id), None)
 
     def expand_synonyms(self, text: str) -> list[str]:
@@ -176,6 +244,17 @@ EMPTY_LAYER = SemanticLayer()
 
 
 def load_semantic_layer(path: Path) -> SemanticLayer:
+    """Load and validate a semantic layer file.
+
+    Args:
+        path: The YAML file.
+
+    Returns:
+        The layer.
+
+    Raises:
+        ValueError: The file is not a valid layer (unknown keys, bad patterns, dangling references).
+    """
     return parse_semantic_layer(path.read_text(encoding="utf-8"))
 
 

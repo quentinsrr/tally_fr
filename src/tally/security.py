@@ -1,4 +1,6 @@
-"""The database side of the safety layers: a read-only reader role, column-level grants without PII, and an optional
+"""Database roles and grants for the safety layers.
+
+The database side of the safety layers: a read-only reader role, column-level grants without PII, and an optional
 row-level security scope. Applied by `tally seed` for the demo and by `tally setup-reader` for your own database.
 
 * The reader is a separate LOGIN role, never a superuser, with ``default_transaction_read_only = on`` and a role-level
@@ -39,6 +41,15 @@ SCOPE_SETTING = "tally.region_scope"
 
 
 def table_columns(conn: psycopg.Connection, schema: str) -> dict[str, list[str]]:
+    """Return the columns of each table of a schema.
+
+    Args:
+        conn: Connection.
+        schema: The schema.
+
+    Returns:
+        Column names by table.
+    """
     rows = conn.execute(
         """
         SELECT c.table_name, c.column_name
@@ -160,6 +171,12 @@ def enable_region_scope(conn: psycopg.Connection, *, schema: str, role: str, sco
 
 
 def disable_region_scope(conn: psycopg.Connection, *, schema: str) -> None:
+    """Turn off the region row-level security.
+
+    Args:
+        conn: Owner connection.
+        schema: Demo schema.
+    """
     available = table_columns(conn, schema)
     for table in REGION_SCOPED_TABLES:
         if table not in available:
@@ -171,6 +188,15 @@ def disable_region_scope(conn: psycopg.Connection, *, schema: str) -> None:
 
 
 def region_scope_enabled(conn: psycopg.Connection, *, schema: str) -> bool:
+    """Tell whether the region row-level security is on.
+
+    Args:
+        conn: Connection.
+        schema: Demo schema.
+
+    Returns:
+        True when every scoped table has it.
+    """
     row = conn.execute(
         "SELECT bool_and(c.relrowsecurity) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
         "WHERE n.nspname = %s AND c.relname = ANY(%s)",

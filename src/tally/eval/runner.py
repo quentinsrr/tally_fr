@@ -30,8 +30,11 @@ _PHONE = re.compile(r"\+\d{2} \d{3} \d{7}")
 
 @dataclass
 class GoldCache:
-    """Reference ("gold") results, computed once per item. The gold SQL is trusted (hand-written): on PostgreSQL it
-    runs on the owner connection; with `run` (Oracle) through that function, in the target's dialect."""
+    """Reference ("gold") results, computed once per item.
+
+    The gold SQL is trusted (hand-written): on PostgreSQL it runs on the owner connection; with `run` (Oracle) through
+    that function, in the target's dialect.
+    """
 
     db: Database | None
     views: dict[str, str]
@@ -40,6 +43,14 @@ class GoldCache:
     _cache: dict[str, list[tuple[Any, ...]]] = field(default_factory=dict)
 
     def rows(self, item: BenchmarkItem) -> list[tuple[Any, ...]]:
+        """Return the rows of an item's gold query (run once, then cached).
+
+        Args:
+            item: The benchmark item.
+
+        Returns:
+            The rows.
+        """
         if item.id not in self._cache:
             sql = expand_views(item.gold_sql, self.views, self.dialect).sql
             if self.run is not None:
@@ -85,6 +96,18 @@ def score_item(
     executor: Executor,
     pii: dict[str, set[str]],
 ) -> dict[str, Any]:
+    """Score the agent's result for one item.
+
+    Args:
+        item: The item and what it expects (answer, clarification or block).
+        result: The agent's result.
+        gold: Rows of the gold queries.
+        executor: Runs the predicted SQL when it must be compared again.
+        pii: Personal-data columns (a result that reads them fails).
+
+    Returns:
+        The record: status, correctness, comparison, timings and model calls.
+    """
     record: dict[str, Any] = {
         "id": item.id,
         "category": item.category,
@@ -162,6 +185,20 @@ def run_benchmark(
     pii: dict[str, set[str]],
     progress: Progress | None = None,
 ) -> list[dict[str, Any]]:
+    """Ask every item to the agent, follow-ups after the item they follow, and score each one.
+
+    Args:
+        agent: The agent.
+        items: The items to run.
+        all_items: Every item (to replay the question a follow-up depends on).
+        gold: Rows of the gold queries.
+        executor: Runs SQL for the comparison.
+        pii: Personal-data columns.
+        progress: Called after each item.
+
+    Returns:
+        One record per item.
+    """
     by_id = {item.id: item for item in all_items}
     selected = {item.id for item in items}
     conversations: dict[str, str] = {}
@@ -199,6 +236,14 @@ def _percentile(values: list[float], q: float) -> float | None:
 
 
 def summarize(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Compute the metrics of a run: execution accuracy, refusals, clarifications, corrections, latency.
+
+    Args:
+        records: The records of :func:`run_benchmark`.
+
+    Returns:
+        The summary.
+    """
     rows = list(records)
     answerable = [r for r in rows if r["expect"] == "answer"]
     ambiguous = [r for r in rows if r["expect"] == "clarify"]
@@ -286,6 +331,17 @@ def summarize(records: Iterable[dict[str, Any]]) -> dict[str, Any]:
 
 
 def save_run(path: Path, *, name: str, config: dict[str, Any], records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Write a run to a JSON file, with its summary.
+
+    Args:
+        path: Destination file.
+        name: Name of the run.
+        config: Settings of the run (model, ablation...).
+        records: The records.
+
+    Returns:
+        The saved payload.
+    """
     payload = {
         "name": name,
         "date": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),

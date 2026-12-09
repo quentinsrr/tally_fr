@@ -1,4 +1,6 @@
-"""Schema retrieval: pick the tables, semantic views and metrics a question needs, add the tables that connect them,
+"""Schema retrieval for the prompt.
+
+Schema retrieval: pick the tables, semantic views and metrics a question needs, add the tables that connect them,
 and render a compact schema context for the prompt (never the whole schema, unless the full-dump ablation asks).
 
 Scoring is BM25 over one document per table, view and metric (names, descriptions, synonyms, column names and
@@ -33,8 +35,11 @@ _STOP_FR = frozenset(
 
 
 def tokenize(text: str) -> list[str]:
-    """Lower case, accents removed (French questions match English or unaccented schema names), stop words of
-    both languages dropped, light plural stemming."""
+    """Split a text into search terms.
+
+    Lower case, accents removed (French questions match English or unaccented schema names), stop words of
+    both languages dropped, light plural stemming.
+    """
     plain = strip_accents(text.lower().replace("_", " "))
     words = re.findall(r"[a-z0-9]+", plain)
     return [_stem(w) for w in words if w not in _STOP and w not in _STOP_FR and len(w) > 1]
@@ -49,12 +54,22 @@ def _stem(word: str) -> str:
 
 @dataclass(frozen=True)
 class Doc:
+    """One searchable document: a table, a semantic view or a metric, as text."""
+
     kind: str  # table | view | metric
     name: str
     text: str
 
 
 class BM25:
+    """Okapi BM25 ranking over the documents.
+
+    Args:
+        docs: The documents.
+        k1: Term-frequency saturation.
+        b: Length normalisation.
+    """
+
     def __init__(self, docs: Sequence[Doc], k1: float = 1.4, b: float = 0.6) -> None:
         self.docs = list(docs)
         self.k1, self.b = k1, b
@@ -68,6 +83,14 @@ class BM25:
         self.idf = {term: math.log(1 + (n - f + 0.5) / (f + 0.5)) for term, f in df.items()}
 
     def scores(self, query: Iterable[str]) -> list[float]:
+        """Score every document for a query.
+
+        Args:
+            query: Search terms (already tokenised).
+
+        Returns:
+            One score per document, in the documents' order.
+        """
         terms = list(query)
         result: list[float] = []
         for tokens, length in zip(self.tokens, self.lengths, strict=True):
@@ -86,6 +109,8 @@ EmbedFn = Callable[[list[str]], list[list[float]]]
 
 @dataclass
 class RetrievedContext:
+    """What the prompt will show: the chosen tables, views, metrics and join paths, and how they were chosen."""
+
     tables: list[str]
     views: list[str]
     metrics: list[str]
@@ -95,6 +120,7 @@ class RetrievedContext:
     mode: str = "retrieval"
 
     def summary(self) -> dict[str, object]:
+        """Return the context as a dict for the steps shown in the web UI."""
         return {
             "tables": self.tables,
             "views": self.views,
@@ -109,6 +135,17 @@ FALLBACK_MAX_TABLES = 15
 
 
 class SchemaRetriever:
+    """Picks the part of the schema a question needs.
+
+    Args:
+        catalog: The catalog.
+        top_tables: Tables kept at most (before join paths are added).
+        top_metrics: Metrics kept at most.
+        top_views: Semantic views kept at most.
+        embed: Optional embedding function fused with BM25.
+        embedding_weight: Weight of the embeddings in the fused score.
+    """
+
     def __init__(
         self,
         catalog: Catalog,
@@ -169,12 +206,28 @@ class SchemaRetriever:
 
     # ---- retrieval --------------------------------------------------------------------------------------------
     def query_terms(self, question: str) -> list[str]:
+        """Return the search terms of a question, synonyms of the layer included.
+
+        Args:
+            question: The question.
+
+        Returns:
+            The terms.
+        """
         terms = tokenize(question)
         for canonical in self.catalog.layer.expand_synonyms(question):
             terms.extend(tokenize(canonical))
         return terms
 
     def score(self, question: str) -> list[tuple[Doc, float]]:
+        """Score every document for a question (BM25, fused with embeddings when configured).
+
+        Args:
+            question: The question.
+
+        Returns:
+            Documents and scores, best first.
+        """
         bm25 = self.index.scores(self.query_terms(question))
         top = max(bm25) if bm25 and max(bm25) > 0 else 1.0
         fused = [s / top for s in bm25]
@@ -189,6 +242,16 @@ class SchemaRetriever:
         return sorted(zip(self.docs, fused, strict=True), key=lambda pair: -pair[1])
 
     def retrieve(self, question: str, *, extra_tables: Iterable[str] = (), full: bool = False) -> RetrievedContext:
+        """Choose the tables, views, metrics and joins for a question.
+
+        Args:
+            question: The question.
+            extra_tables: Tables to keep anyway (e.g. those of the previous turn).
+            full: Return the whole schema (the full-dump ablation).
+
+        Returns:
+            The context for the prompt.
+        """
         if full:
             context = RetrievedContext(
                 tables=sorted(self.catalog.tables),
@@ -237,9 +300,12 @@ class SchemaRetriever:
         return context
 
     def _fallback(self) -> RetrievedContext:
-        """Nothing matched (e.g. a French question on an English schema with no synonyms): rather than an empty
+        """Build the context when nothing matched the question.
+
+        Nothing matched (e.g. a French question on an English schema with no synonyms): rather than an empty
         context, from which the model can only invent names, give the whole schema when it is small, otherwise the
-        semantic layer's views and metrics (the curated part)."""
+        semantic layer's views and metrics (the curated part).
+        """
         small = len(self.catalog.tables) <= FALLBACK_MAX_TABLES
         tables = sorted(self.catalog.tables) if small else []
         views = sorted(self.catalog.views)
@@ -324,6 +390,15 @@ def _column_line(
 
 
 def render_context(catalog: Catalog, context: RetrievedContext) -> str:
+    """Render a retrieved context as the schema part of the prompt.
+
+    Args:
+        catalog: The catalog.
+        context: What retrieval chose.
+
+    Returns:
+        Compact text: views, tables with notes and columns, metrics, join paths and business rules.
+    """
     layer = catalog.layer
     out: list[str] = []
     if context.views:

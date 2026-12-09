@@ -1,5 +1,8 @@
-"""Server settings an administrator may change from the web UI. They are kept in the application database and
-override .env; everything else (database of .env, keys, paths, providers) stays in the files of the server."""
+"""Server settings an administrator may change from the web UI.
+
+They are kept in the application database and override .env; everything else (database of .env, keys, paths, providers)
+stays in the files of the server.
+"""
 
 from __future__ import annotations
 
@@ -38,10 +41,28 @@ def check_overrides(values: dict[str, Any]) -> dict[str, Any]:
 
 
 def effective(base: Settings, overrides: dict[str, Any]) -> Settings:
+    """Apply the settings edited in the interface over the base settings.
+
+    Args:
+        base: Settings from the environment.
+        overrides: Edited values.
+
+    Returns:
+        The effective settings.
+    """
     return base.model_copy(update=check_overrides(overrides)) if overrides else base
 
 
 def describe(base: Settings, overrides: dict[str, Any]) -> dict[str, Any]:
+    """Describe the editable settings with their current and base values (settings screen).
+
+    Args:
+        base: Settings from the environment.
+        overrides: Edited values.
+
+    Returns:
+        The description.
+    """
     current = effective(base, overrides)
     return {
         "values": {k: getattr(current, k) for k in EDITABLE},

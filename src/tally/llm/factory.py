@@ -1,5 +1,8 @@
-"""Builds the configured chat model, applying the free-only guard first, and wraps cloud models in the budget
-wrapper (throttle, retries with backoff, hard call budget, ledger, optional disk cache)."""
+"""Build the configured chat model.
+
+Builds the configured chat model, applying the free-only guard first, and wraps cloud models in the budget
+wrapper (throttle, retries with backoff, hard call budget, ledger, optional disk cache).
+"""
 
 from __future__ import annotations
 
@@ -25,6 +28,18 @@ def build_chat_model(
     fallback_models: list[str] | None = None,
     playbook: PlaybookLoader | None = None,
 ) -> ChatModel:
+    """Build the chat model the settings ask for.
+
+    Args:
+        settings: The settings.
+        provider: Provider, overriding the settings.
+        model: Model, overriding the settings.
+        fallback_models: Fallback models, overriding the settings.
+        playbook: Replies of the offline demo model.
+
+    Returns:
+        The model.
+    """
     kind: LLMProviderKind = provider or settings.llm_provider
     name = model or (settings.llm_model if provider is None else "") or DEFAULT_MODELS[kind]
     fallbacks = settings.llm_fallback_models if fallback_models is None else fallback_models

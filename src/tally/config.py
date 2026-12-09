@@ -50,6 +50,8 @@ def _split(value: object) -> object:
 
 
 class Settings(BaseSettings):
+    """Tally's settings, read from the environment (``TALLY_*``) and the ``.env`` profile."""
+
     model_config = SettingsConfigDict(env_file=".env", env_prefix="TALLY_", extra="ignore")
 
     # ---- database
@@ -210,14 +212,17 @@ class Settings(BaseSettings):
 
     @property
     def resolved_llm_model(self) -> str:
+        """The model to use: the configured one, else the provider's default."""
         return self.llm_model or DEFAULT_MODELS[self.llm_provider]
 
     @property
     def resolved_embedding_model(self) -> str:
+        """The embedding model to use: the configured one, else the default of the embeddings provider."""
         return self.embedding_model or DEFAULT_EMBEDDING_MODELS[self.embeddings]
 
     @property
     def effective_today(self) -> dt.date:
+        """The date questions are relative to: the pinned ``today`` (demo), else the current date in UTC."""
         return self.today or dt.datetime.now(dt.UTC).date()
 
     @property
@@ -244,4 +249,5 @@ def load_settings() -> Settings:
 
 @lru_cache
 def get_settings() -> Settings:
+    """Return the settings of the current profile (FastAPI dependency)."""
     return load_settings()

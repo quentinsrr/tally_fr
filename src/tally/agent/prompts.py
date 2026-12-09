@@ -1,5 +1,8 @@
-"""Prompts and the parsing of model replies. The system prompts are constant (cache-friendly); everything that varies
-goes into the user message under fixed headings, which the offline fake model also reads."""
+"""Prompts and the parsing of model replies.
+
+The system prompts are constant (cache-friendly); everything that varies goes into the user message under fixed
+headings, which the offline fake model also reads.
+"""
 
 from __future__ import annotations
 
@@ -97,6 +100,8 @@ RESULT_HEADING = "RESULT_JSON:"
 
 @dataclass
 class TurnContext:
+    """What a follow-up question needs from an earlier turn: the question, its SQL and a preview of the result."""
+
     question: str
     sql: str = ""
     columns: list[str] = field(default_factory=list)
@@ -115,6 +120,20 @@ def generation_user_message(
     history: list[TurnContext],
     clarifications: list[str],
 ) -> str:
+    """Build the user message of the SQL-writing call.
+
+    Args:
+        question: The question.
+        schema_text: The retrieved schema context.
+        today: The date questions are relative to.
+        first_date: First date of the data, if known.
+        last_date: Last date of the data, if known.
+        history: Earlier turns of the conversation, oldest first.
+        clarifications: Choices the user made for ambiguous terms.
+
+    Returns:
+        The message text.
+    """
     parts = [f"TODAY: {today.isoformat()} (timezone UTC)."]
     if first_date and last_date:
         parts[0] += f" The data covers {first_date} to {last_date}."
@@ -142,6 +161,14 @@ def generation_user_message(
 
 
 def correction_message(feedback: str) -> str:
+    """Build the message that asks the model to correct its query.
+
+    Args:
+        feedback: What was wrong (validator, database error, empty result...).
+
+    Returns:
+        The message text.
+    """
     return f"The query could not be used: {feedback}\nReturn the full JSON object again with a corrected query."
 
 
@@ -167,6 +194,21 @@ def answer_user_message(
     currency: str = "",
     language: str = "en",
 ) -> str:
+    """Build the user message of the answer-writing call.
+
+    Args:
+        question: The question.
+        explanation: The model's explanation of its query.
+        columns: Result columns.
+        rows: Result rows (the first 40 are sent).
+        row_count: Total rows.
+        truncated: Whether the row cap cut the result.
+        currency: Currency of the amounts.
+        language: Language of the answer (``en`` or ``fr``).
+
+    Returns:
+        The message text.
+    """
     payload = {"columns": columns, "rows": rows[:40], "row_count": row_count, "truncated": truncated}
     shown = "" if row_count <= 40 else f" (first 40 of {row_count} rows shown)"
     return "\n".join(
@@ -181,6 +223,15 @@ def answer_user_message(
 
 
 def answer_correction_message(unsupported: list[str], issues: list[str] = ()) -> str:  # type: ignore[assignment]
+    """Build the message that asks the model to rewrite an answer whose numbers are not in the result.
+
+    Args:
+        unsupported: Numbers of the answer that the result does not contain.
+        issues: Other problems (e.g. a wrong "highest" claim).
+
+    Returns:
+        The message text.
+    """
     parts = []
     if unsupported:
         parts.append(
@@ -194,6 +245,8 @@ def answer_correction_message(unsupported: list[str], issues: list[str] = ()) ->
 # ---- parsing ----------------------------------------------------------------------------------------------------
 @dataclass
 class ModelPlan:
+    """The model's reply to the SQL prompt: run SQL, ask for a clarification or refuse."""
+
     action: str
     sql: str = ""
     plan: str = ""
@@ -205,7 +258,7 @@ class ModelPlan:
 
 
 class ReplyParseError(ValueError):
-    pass
+    """The model's reply is not the expected JSON object."""
 
 
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
@@ -242,6 +295,17 @@ def _first_json_object(text: str) -> dict[str, Any] | None:
 
 
 def parse_plan(text: str) -> ModelPlan:
+    """Parse the model's reply to the SQL prompt.
+
+    Args:
+        text: The raw reply (thinking blocks and code fences are tolerated).
+
+    Returns:
+        The plan.
+
+    Raises:
+        ReplyParseError: No usable JSON object, or an unknown action.
+    """
     cleaned = _THINK.sub("", text).strip()
     data = _first_json_object(cleaned)
     if data is None:
@@ -286,6 +350,14 @@ def _text(value: Any) -> str:
 
 
 def clean_answer(text: str) -> str:
+    """Clean the model's answer: thinking blocks, code fences and surrounding quotes removed.
+
+    Args:
+        text: The raw answer.
+
+    Returns:
+        The answer text.
+    """
     cleaned = _THINK.sub("", text).strip()
     cleaned = re.sub(r"^```\w*\s*|```$", "", cleaned).strip()
     return re.sub(r"\*\*(.+?)\*\*", r"\1", cleaned)

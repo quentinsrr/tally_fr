@@ -1,5 +1,8 @@
-"""The Settings screen: model and limits (saved in the application database), backups, and what the deployment
-looks like (HTTPS cookie, where the secret key lives). Administrators only."""
+"""API of the Settings screen.
+
+The Settings screen: model and limits (saved in the application database), backups, and what the deployment
+looks like (HTTPS cookie, where the secret key lives). Administrators only.
+"""
 
 from __future__ import annotations
 
@@ -23,6 +26,11 @@ def _workspace(request: Request) -> Workspace:
 
 
 def settings_routes() -> APIRouter:
+    """Build the routes of the settings screen.
+
+    Returns:
+        The router.
+    """
     router = APIRouter(prefix="/api/settings", tags=["settings"])
 
     @router.get("")

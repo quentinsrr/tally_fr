@@ -25,6 +25,14 @@ _THINK = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
 
 
 def estimate_tokens(messages: Sequence[Message]) -> int:
+    """Estimate the token count of messages (about 3 characters per token, plus a little per message).
+
+    Args:
+        messages: The chat messages.
+
+    Returns:
+        The estimate.
+    """
     return int(sum(len(m["content"]) for m in messages) / CHARS_PER_TOKEN) + 8 * len(messages)
 
 
@@ -38,6 +46,19 @@ def _same_model(wanted: str, installed: str) -> bool:
 
 
 def installed_models(base_url: str, *, timeout: float = 5.0, transport: httpx.BaseTransport | None = None) -> list[str]:
+    """Return the models installed in Ollama.
+
+    Args:
+        base_url: Ollama's address.
+        timeout: Seconds to wait.
+        transport: HTTP transport (tests).
+
+    Returns:
+        Model names (``name:tag``).
+
+    Raises:
+        LLMUnavailableError: Ollama is not reachable.
+    """
     url = _base(base_url) + "/api/tags"
     try:
         with httpx.Client(timeout=timeout, transport=transport) as client:
@@ -63,6 +84,22 @@ def loaded_models(base_url: str, *, timeout: float = 3.0) -> list[dict[str, Any]
 
 
 class OllamaModel:
+    """A local model through Ollama's native API (``/api/chat``), with the context window sent on every call.
+
+    Args:
+        model: Model name (``qwen2.5-coder:14b``).
+        base_url: Ollama's address.
+        num_ctx: Context window; a prompt that does not fit is refused instead of silently truncated.
+        keep_alive: How long Ollama keeps the model loaded.
+        timeout_seconds: Per request.
+        think: Sent as ``think`` to reasoning models; None sends nothing.
+        num_gpu: Layers on the graphics card (-1: Ollama decides, 0: CPU only).
+        transport: HTTP transport (tests).
+
+    Raises:
+        LLMError: No model given.
+    """
+
     def __init__(
         self,
         *,
@@ -88,10 +125,12 @@ class OllamaModel:
 
     @property
     def label(self) -> str:
+        """Model label for logs and the audit log (``ollama/<model>``)."""
         return f"ollama/{self.model}"
 
     @property
     def is_local(self) -> bool:
+        """Always True: the model runs on this machine."""
         return True
 
     def check(self) -> None:
@@ -104,6 +143,16 @@ class OllamaModel:
             )
 
     def body(self, messages: Sequence[Message], *, max_tokens: int, temperature: float) -> dict[str, Any]:
+        """Build the request body of ``/api/chat``.
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Reply length limit (``num_predict``).
+            temperature: Sampling temperature.
+
+        Returns:
+            The JSON body.
+        """
         body: dict[str, Any] = {
             "model": self.model,
             "messages": list(messages),
@@ -118,6 +167,20 @@ class OllamaModel:
         return body
 
     def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:
+        """Ask the model.
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Reply length limit.
+            temperature: Sampling temperature.
+
+        Returns:
+            The reply, with token counts.
+
+        Raises:
+            LLMError: The prompt does not fit the context window, or Ollama returned an error or nothing.
+            LLMUnavailableError: Ollama is not reachable.
+        """
         needed = estimate_tokens(messages) + max_tokens
         if needed > self.num_ctx:
             raise LLMError(
@@ -177,6 +240,14 @@ class OllamaEmbedder:
         self._transport = transport
 
     def __call__(self, texts: list[str]) -> list[list[float]]:
+        """Embed texts, 32 at a time.
+
+        Args:
+            texts: The texts.
+
+        Returns:
+            One vector per text.
+        """
         vectors: list[list[float]] = []
         for start in range(0, len(texts), 32):
             batch = texts[start : start + 32]

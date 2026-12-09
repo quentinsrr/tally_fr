@@ -1,4 +1,6 @@
-"""The execution guard: every generated query runs as the read-only reader role, in a READ ONLY transaction that is
+"""The execution guard.
+
+The execution guard: every generated query runs as the read-only reader role, in a READ ONLY transaction that is
 always rolled back, with a statement timeout, a fixed time zone and search path, the row-level security scope, a row
 cap, and an EXPLAIN cost check before it runs.
 
@@ -25,12 +27,16 @@ from tally.security import SCOPE_SETTING
 
 @dataclass(frozen=True)
 class ResultColumn:
+    """Name and type of a result column."""
+
     name: str
     type: str
 
 
 @dataclass
 class QueryResult:
+    """Rows returned by a query, with their columns and whether the row cap cut them."""
+
     columns: list[ResultColumn]
     rows: list[tuple[Any, ...]]
     truncated: bool = False
@@ -38,15 +44,26 @@ class QueryResult:
 
     @property
     def row_count(self) -> int:
+        """Number of rows returned."""
         return len(self.rows)
 
     def json_rows(self, limit: int | None = None) -> list[list[Any]]:
+        """Return the rows with JSON-ready values (decimals, dates...).
+
+        Args:
+            limit: Keep only the first rows.
+
+        Returns:
+            The rows as lists.
+        """
         rows = self.rows if limit is None else self.rows[:limit]
         return [[to_json_value(v) for v in row] for row in rows]
 
 
 @dataclass(frozen=True)
 class PlanCost:
+    """The database's estimate for a query: total cost and the largest row count of any plan node."""
+
     total_cost: float
     plan_rows: float
     """The largest row estimate of any node in the plan."""
@@ -65,12 +82,44 @@ class QueryError(RuntimeError):
 
 
 class Executor(Protocol):
-    def explain(self, sql: str) -> PlanCost: ...
+    """Runs checked SQL read-only on a database."""
 
-    def execute(self, sql: str) -> QueryResult: ...
+    def explain(self, sql: str) -> PlanCost:
+        """Estimate the cost of a query without running it.
+
+        Args:
+            sql: The checked SQL.
+
+        Returns:
+            The estimate.
+
+        Raises:
+            QueryError: The database rejected the query.
+        """
+
+    def execute(self, sql: str) -> QueryResult:
+        """Run a query read-only.
+
+        Args:
+            sql: The checked SQL.
+
+        Returns:
+            The rows (at most the row cap).
+
+        Raises:
+            QueryError: The database rejected the query or it timed out.
+        """
 
 
 def to_json_value(value: Any) -> Any:
+    """Convert a database value to a JSON-ready value.
+
+    Args:
+        value: A value from a row.
+
+    Returns:
+        Decimals as floats (or strings when too large), dates as ISO strings, the rest unchanged.
+    """
     if isinstance(value, Decimal):
         return float(value) if value == value.to_integral_value() or abs(value) < Decimal("1e15") else str(value)
     if isinstance(value, dt.datetime):
@@ -97,6 +146,18 @@ def _message(exc: psycopg.Error) -> str:
 
 
 class ReadOnlyExecutor:
+    """The PostgreSQL :class:`Executor`: reader role, READ ONLY transaction always rolled back, timeout, row cap.
+
+    Args:
+        db: The database.
+        statement_timeout_ms: Timeout of a query.
+        max_rows: Row cap.
+        region_scope: Row-level security scope (``*`` = all regions).
+        data_schema: Schema of the data (search path).
+        timezone: Session time zone.
+        scoped_role: Role used when a region scope is set.
+    """
+
     def __init__(
         self,
         db: Database,
@@ -140,6 +201,7 @@ class ReadOnlyExecutor:
                 conn.execute("ROLLBACK")
 
     def explain(self, sql: str) -> PlanCost:
+        """See :meth:`Executor.explain` (``EXPLAIN (FORMAT JSON)``)."""
         try:
             with self._transaction() as cur:
                 cur.execute(f"EXPLAIN (FORMAT JSON) {sql}")  # validated SQL only
@@ -155,6 +217,7 @@ class ReadOnlyExecutor:
         )
 
     def execute(self, sql: str) -> QueryResult:
+        """See :meth:`Executor.execute`."""
         started = time.monotonic()
         try:
             with self._transaction() as cur:

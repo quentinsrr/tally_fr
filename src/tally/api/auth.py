@@ -29,6 +29,7 @@ class ActorMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Any, send: Any) -> None:
+        """Resolve the session, then hand the request on."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -46,6 +47,7 @@ class ActorMiddleware:
 
 
 def optional_workspace(request: Request) -> Workspace | None:
+    """Return the workspace of the application, if there is one (FastAPI dependency)."""
     workspace: Workspace | None = request.app.state.workspace
     return workspace
 
@@ -68,6 +70,17 @@ _BEFORE_PASSWORD_CHANGE = {"/api/auth/me", "/api/auth/password", "/api/auth/logo
 
 
 def require_admin(user: Annotated[User | None, Depends(current_user)]) -> User | None:
+    """Allow administrators only (FastAPI dependency).
+
+    Args:
+        user: The current user (None when accounts are off).
+
+    Returns:
+        The user.
+
+    Raises:
+        HTTPException: 403 for a non-administrator.
+    """
     if user is not None and not user.is_admin:
         raise HTTPException(403, "administrators only")
     return user
@@ -78,11 +91,15 @@ Admin = Annotated[User | None, Depends(require_admin)]
 
 
 class LoginIn(BaseModel):
+    """Credentials sent to ``/api/auth/login``."""
+
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
 
 
 class PasswordIn(BaseModel):
+    """A password change: the current password and the new one."""
+
     current: str = Field(min_length=1, max_length=256)
     new: str = Field(min_length=1, max_length=256)
 
@@ -97,6 +114,8 @@ class UserIn(BaseModel):
 
 
 class UserUpdate(BaseModel):
+    """Changes of an account from the Users screen (None leaves a part unchanged)."""
+
     role: str | None = Field(default=None, pattern="^(admin|user)$")
     active: bool | None = None
     display_name: str | None = Field(default=None, max_length=120)
@@ -113,6 +132,11 @@ def _workspace(request: Request) -> Workspace:
 
 
 def auth_routes() -> APIRouter:
+    """Build the routes of accounts and sessions.
+
+    Returns:
+        The router: login, logout, current user, password change and the Users screen.
+    """
     router = APIRouter(tags=["accounts"])
 
     @router.post("/api/auth/login")

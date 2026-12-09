@@ -1,4 +1,6 @@
-"""Changes made from the web UI to a connection's semantic layer: which tables are exposed, which columns hold
+"""Edit a connection's semantic layer from the web UI.
+
+Changes made from the web UI to a connection's semantic layer: which tables are exposed, which columns hold
 personal data, the descriptions, synonyms and notes the model reads, and the rules, vocabulary, metrics, views and
 joins of the whole layer. The layer stays a YAML document (exportable,
 importable); editing it here rewrites it without comments.
@@ -25,7 +27,8 @@ def exposure(catalog: Catalog, layer: SemanticLayer) -> list[dict[str, Any]]:
     """Every table the account can read, with its exposure and the personal-data status of each column.
 
     pii: marked in the layer (refused in queries); granted: false when the account has no SELECT on the column
-    (also refused); suggested: the name looks like personal data. No sample values: this is the admin screen."""
+    (also refused); suggested: the name looks like personal data. No sample values: this is the admin screen.
+    """
     items = []
     for name in sorted(catalog.tables):
         info = catalog.tables[name]
@@ -62,11 +65,14 @@ def exposure(catalog: Catalog, layer: SemanticLayer) -> list[dict[str, Any]]:
 
 
 def apply_exposure(layer_yaml: str, changes: dict[str, dict[str, Any]]) -> str:
-    """Write {table: {"allowed": bool, "pii": [columns], "description": str, "synonyms": [str],
+    """Write table exposure and descriptions into the layer.
+
+    Write {table: {"allowed": bool, "pii": [columns], "description": str, "synonyms": [str],
     "notes": [str], "column_descriptions": {column: str}}} into the layer, keeping everything else. A missing or None
     key leaves that part unchanged; an empty description or list removes it.
 
-    A table back to the defaults (allowed, no PII, nothing else described) disappears from `tables:`."""
+    A table back to the defaults (allowed, no PII, nothing else described) disappears from `tables:`.
+    """
     data: dict[str, Any] = (yaml.safe_load(layer_yaml) if layer_yaml.strip() else None) or {"version": 1}
     tables: dict[str, Any] = data.get("tables") or {}
     for table, change in changes.items():
@@ -163,8 +169,11 @@ def vocabulary(layer: SemanticLayer) -> dict[str, Any]:
 
 
 def apply_vocabulary(layer_yaml: str, change: dict[str, Any]) -> str:
-    """Replace the parts given in `change` (same shape as `vocabulary`; a missing or None key is left alone; an empty
-    value removes the part), keeping everything else in the layer."""
+    """Write rules, vocabulary, metrics, views and joins into the layer.
+
+    Replace the parts given in `change` (same shape as `vocabulary`; a missing or None key is left alone; an empty
+    value removes the part), keeping everything else in the layer.
+    """
     data: dict[str, Any] = (yaml.safe_load(layer_yaml) if layer_yaml.strip() else None) or {"version": 1}
     values: dict[str, Any] = {}
     if change.get("description") is not None:

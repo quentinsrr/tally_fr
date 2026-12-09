@@ -1,5 +1,8 @@
-"""FastAPI application: ask (JSON and server-sent events), conversations, saved questions, schema and semantic layer,
-validator, audit log and evaluation results."""
+"""The FastAPI application.
+
+FastAPI application: ask (JSON and server-sent events), conversations, saved questions, schema and semantic layer,
+validator, audit log and evaluation results.
+"""
 
 from __future__ import annotations
 
@@ -33,27 +36,37 @@ log = get_logger(__name__)
 
 
 class Clarification(BaseModel):
+    """The option picked for an ambiguous term."""
+
     id: str = Field(max_length=100)
     value: str = Field(max_length=200)
 
 
 class AskRequest(BaseModel):
+    """A question sent to ``/api/ask``."""
+
     question: str = Field(min_length=1, max_length=2000)
     conversation_id: str | None = Field(default=None, max_length=64)
     clarification: Clarification | None = None
 
 
 class TitleIn(BaseModel):
+    """A new title for a conversation."""
+
     title: str = Field(min_length=1, max_length=200)
 
 
 class SavedIn(BaseModel):
+    """A question to keep in the library."""
+
     question: str = Field(min_length=1, max_length=2000)
     description: str = Field(default="", max_length=500)
     category: str = Field(default="", max_length=100)
 
 
 class ValidateRequest(BaseModel):
+    """SQL to check with the validator, without running it."""
+
     sql: str = Field(min_length=1, max_length=20000)
 
 
@@ -63,8 +76,11 @@ def get_services(
     connection: Annotated[str | None, Query(max_length=40)] = None,
     x_tally_connection: Annotated[str | None, Header(max_length=40)] = None,
 ) -> Services:
-    """The agent of the requested connection (?connection= or X-Tally-Connection), else the first one the user may
-    query; with no connection in the application database, the single database configured in .env."""
+    """Return the services of the connection the request asks for.
+
+    The agent of the requested connection (?connection= or X-Tally-Connection), else the first one the user may
+    query; with no connection in the application database, the single database configured in .env.
+    """
     workspace: Workspace | None = request.app.state.workspace
     wanted = connection or x_tally_connection
     if workspace is not None and (wanted or request.app.state.services is None):
@@ -105,6 +121,16 @@ def _sse(event: str, data: Any) -> str:
 def create_app(
     services: Services | None = None, settings: Settings | None = None, workspace: Workspace | None = None
 ) -> FastAPI:
+    """Build the FastAPI application.
+
+    Args:
+        services: Services of a single database (tests, or the ``.env`` database).
+        settings: The settings (default: from the environment).
+        workspace: The multi-database workspace (default: built from the settings at startup).
+
+    Returns:
+        The application.
+    """
     settings = settings or (services.settings if services else get_settings())
 
     @asynccontextmanager
@@ -292,4 +318,5 @@ def create_app(
 
 
 def create_default_app() -> FastAPI:
+    """Build the application from the environment (the entry point of ``uvicorn``)."""
     return create_app(settings=get_settings())

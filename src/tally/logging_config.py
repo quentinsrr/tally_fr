@@ -27,6 +27,12 @@ def _stderr_logger(*_: Any) -> structlog.PrintLogger:
 
 
 def configure_logging(level: str = "INFO", fmt: str = "console") -> None:
+    """Configure structlog and the standard logging.
+
+    Args:
+        level: Log level.
+        fmt: ``console`` or ``json``.
+    """
     shared: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
         _drop_sensitive,
@@ -55,4 +61,5 @@ def configure_logging(level: str = "INFO", fmt: str = "console") -> None:
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
+    """Return a named structlog logger."""
     return structlog.get_logger(name)  # type: ignore[no-any-return]

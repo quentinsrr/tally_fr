@@ -102,8 +102,11 @@ def trace(
     path: Annotated[Path | None, typer.Argument(help="A trace file (default: the latest in TALLY_TRACE_DIR)")] = None,
     prompts: Annotated[bool, typer.Option(help="Also print the full prompts sent to the model")] = False,
 ) -> None:
-    """Explain one question after the fact: each attempt's SQL, what the validator, cost guard, database and
-    result checks said, then the answer check."""
+    """Explain how a question was answered.
+
+    Explain one question after the fact: each attempt's SQL, what the validator, cost guard, database and
+    result checks said, then the answer check.
+    """
     settings = _settings()
     if path is None:
         files = sorted((settings.trace_dir or Path(".cache/traces")).glob("*.json"))
@@ -159,8 +162,11 @@ def init_semantic(
     output: Annotated[Path, typer.Option(help="Where to write the YAML")] = Path("configs/semantic_layer.yaml"),
     force: Annotated[bool, typer.Option(help="Overwrite an existing file")] = False,
 ) -> None:
-    """Write a first, commented semantic layer from the live schema (tables, columns, comments, keys, likely
-    personal data) for you to complete. Nothing is sent to a model."""
+    """Write a first semantic layer from the live schema.
+
+    Write a first, commented semantic layer from the live schema (tables, columns, comments, keys, likely
+    personal data) for you to complete. Nothing is sent to a model.
+    """
     from tally.schema.skeleton import skeleton_yaml
     from tally.services import introspect_schema
 
@@ -186,8 +192,11 @@ def validate_layer(
     path: Annotated[Path | None, typer.Argument(help="Default: TALLY_SEMANTIC_LAYER_FILE")] = None,
     offline: Annotated[bool, typer.Option(help="Only check the YAML itself, not against the database")] = False,
 ) -> None:
-    """Load the semantic layer (unknown keys, bad regexes, dangling references fail), then check it against the
-    database: every table, column and join exists, and every semantic view runs."""
+    """Validate the semantic layer against the database.
+
+    Load the semantic layer (unknown keys, bad regexes, dangling references fail), then check it against the
+    database: every table, column and join exists, and every semantic view runs.
+    """
     from pydantic import ValidationError
 
     from tally.schema.semantic import load_semantic_layer
@@ -226,8 +235,11 @@ def validate_layer(
 def setup_reader_command(
     tables: Annotated[str | None, typer.Option(help="Comma-separated tables to allow (default: all)")] = None,
 ) -> None:
-    """For your own database: create/update the read-only reader role with grants that exclude the semantic layer's
-    PII columns (run with an owner connection in TALLY_DATABASE_URL)."""
+    """Create or update the read-only reader role.
+
+    For your own database: create/update the read-only reader role with grants that exclude the semantic layer's
+    PII columns (run with an owner connection in TALLY_DATABASE_URL).
+    """
     from tally.db import connect
     from tally.security import setup_reader
     from tally.services import load_layer
@@ -355,8 +367,11 @@ def mcp(
         bool, typer.Option("--with-ask", help="Also expose `ask`: Tally's own agent with TALLY_LLM_PROVIDER")
     ] = False,
 ) -> None:
-    """MCP server for MCP clients: describe_schema, validate_sql, run_sql (and optionally ask).
-    stdout carries the protocol; logs go to stderr."""
+    """Run the MCP server.
+
+    MCP server for MCP clients: describe_schema, validate_sql, run_sql (and optionally ask).
+    stdout carries the protocol; logs go to stderr.
+    """
     from tally.mcp_server import serve as serve_mcp
 
     serve_mcp(_settings(), http=http, host=host, port=port, with_ask=with_ask)
@@ -634,6 +649,7 @@ def eval_ledger() -> None:
 
 
 def main() -> None:  # pragma: no cover
+    """Entry point of the ``tally`` command."""
     os.environ.setdefault("PYTHONUTF8", "1")
     app()
 
@@ -670,8 +686,11 @@ def connections_import(
     name: Annotated[str, typer.Option(help="Name shown in the web UI.")] = "",
     replace: Annotated[bool, typer.Option(help="Overwrite a connection with the same identifier.")] = False,
 ) -> None:
-    """Copy the database of the current settings (.env / TALLY_ENV_FILE) and its semantic layer file into the
-    application database, so it can then be managed from the web UI."""
+    """Import the database of the current settings into the application database.
+
+    Copy the database of the current settings (.env / TALLY_ENV_FILE) and its semantic layer file into the
+    application database, so it can then be managed from the web UI.
+    """
     from tally.workspace.registry import Workspace, connection_from_settings
 
     settings = _settings()
@@ -758,6 +777,7 @@ def backup_create(
 
 @backup_app.command("list")
 def backup_list() -> None:
+    """List the backups of the application database."""
     from tally.workspace.backup import list_backups
 
     for item in list_backups(_instance()[1]):

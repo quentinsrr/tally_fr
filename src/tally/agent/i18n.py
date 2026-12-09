@@ -60,6 +60,15 @@ _FR: list[tuple[re.Pattern[str], str]] = [
 
 
 def translate_title(title: str, language: str) -> str:
+    """Translate a step title into French when the language is ``fr``.
+
+    Args:
+        title: English title.
+        language: Reporting language.
+
+    Returns:
+        The title to show.
+    """
     if language != "fr":
         return title
     for pattern, replacement in _FR:

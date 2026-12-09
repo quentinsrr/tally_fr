@@ -35,6 +35,8 @@ _IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_$#]{0,127}$")
 
 @dataclass(frozen=True)
 class OracleTarget:
+    """Connection details of an Oracle database (user, password, host, port, service, schema)."""
+
     user: str
     password: str
     dsn: str
@@ -53,6 +55,14 @@ def parse_oracle_url(url: str) -> OracleTarget:
 
 
 def is_oracle_url(url: str) -> bool:
+    """Tell whether a database URL points to Oracle.
+
+    Args:
+        url: The URL.
+
+    Returns:
+        True for ``oracle://`` URLs.
+    """
     return urlsplit(url).scheme.startswith("oracle")
 
 
@@ -88,6 +98,11 @@ class OracleDatabase:
 
     @contextmanager
     def reader(self) -> Iterator[oracledb.Connection]:
+        """Yield a pooled connection of the read-only account, its session set up.
+
+        Yields:
+            The connection.
+        """
         if self._pool is None:
             self._pool = oracledb.create_pool(
                 user=self.target.user,
@@ -108,6 +123,7 @@ class OracleDatabase:
     owner = reader
 
     def close(self) -> None:
+        """Close the pool."""
         if self._pool is not None:
             self._pool.close(force=True)
             self._pool = None
@@ -142,6 +158,18 @@ def introspect_oracle(
     sample_values: bool = True,
     exact_count_below: int = 1_000_000,
 ) -> Catalog:
+    """Introspect an Oracle schema and merge it with the semantic layer.
+
+    Args:
+        conn: Connection of the read-only account.
+        schema: Owner of the tables.
+        layer: The semantic layer.
+        sample_values: Read sample values of low-cardinality text columns (never of personal data).
+        exact_count_below: Count rows exactly below this size, else use the statistics.
+
+    Returns:
+        The catalog.
+    """
     owner = schema.upper()
     with conn.cursor() as cur:
         cur.execute(
@@ -278,8 +306,11 @@ def _add_samples(conn: oracledb.Connection, owner: str, table: str, info: TableI
 def _semantic_views(
     conn: oracledb.Connection, layer: SemanticLayer, *, sample_values: bool
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, dict[str, list[str]]]]:
-    """Output columns of each semantic view from a zero-row run (a broken view fails here, at startup), and the
-    distinct values of its low-cardinality text columns."""
+    """Read the output columns and sample values of the semantic views.
+
+    Output columns of each semantic view from a zero-row run (a broken view fails here, at startup), and the
+    distinct values of its low-cardinality text columns.
+    """
     types: dict[str, list[tuple[str, str]]] = {}
     values: dict[str, dict[str, list[str]]] = {}
     for name, view in layer.semantic_views.items():
@@ -310,6 +341,14 @@ def _result_type(description: Any) -> str:
 
 # ---- execution ------------------------------------------------------------------------------------------------------
 class OracleExecutor:
+    """The Oracle :class:`~tally.sql.executor.Executor`: READ ONLY transaction, call timeout, row cap.
+
+    Args:
+        db: The database.
+        statement_timeout_ms: Timeout of a query.
+        max_rows: Row cap.
+    """
+
     def __init__(self, db: OracleDatabase, *, statement_timeout_ms: int = 5000, max_rows: int = 1000) -> None:
         self.db = db
         self.statement_timeout_ms = statement_timeout_ms
@@ -326,8 +365,11 @@ class OracleExecutor:
                 conn.call_timeout = 0
 
     def explain(self, sql: str) -> PlanCost:
-        """EXPLAIN PLAN writes to the session's PLAN_TABLE (a temporary table), so it runs in an ordinary
-        transaction that is rolled back; the query itself is not executed."""
+        """Estimate the cost of a query with EXPLAIN PLAN, without running it.
+
+        EXPLAIN PLAN writes to the session's PLAN_TABLE (a temporary table), so it runs in an ordinary
+        transaction that is rolled back; the query itself is not executed.
+        """
         statement_id = uuid.uuid4().hex[:24]
         try:
             with self._session() as conn, conn.cursor() as cur:
@@ -351,6 +393,7 @@ class OracleExecutor:
         )
 
     def execute(self, sql: str) -> QueryResult:
+        """See :meth:`tally.sql.executor.Executor.execute`."""
         started = time.monotonic()
         try:
             with self._session() as conn, conn.cursor() as cur:

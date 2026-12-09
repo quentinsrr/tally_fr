@@ -25,6 +25,7 @@ dependencies = [
 
 [dependency-groups]
 dev = ["hypothesis", "mypy", "pytest", "ruff", "types-pyyaml"]
+docs = ["sphinx==9.1.1", "myst-parser==5.2.0", "furo==2025.12.19"]
 
 [project.scripts]
 tally = "tally.cli:app"
@@ -49,11 +50,15 @@ target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PTH", "N", "C4", "PIE", "RET", "TC", "S608"]
-ignore = ["TC001", "TC002", "TC003", "RUF001", "RUF002", "RUF003", "SIM905"]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "PTH", "N", "C4", "PIE", "RET", "TC", "S608", "D"]
+ignore = ["TC001", "TC002", "TC003", "RUF001", "RUF002", "RUF003", "SIM905", "D105", "D107"]
+# D105/D107: magic methods and __init__ are described by the class docstring (napoleon_include_init_with_doc).
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S608"]
+"tests/**" = ["S608", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"  # Napoleon (Sphinx): Args / Returns / Raises sections
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Query", "typer.Option", "typer.Argument"]

@@ -1,5 +1,9 @@
-"""OpenAI-compatible chat completions over HTTP: OpenRouter, Qwen Cloud (DashScope / Model Studio), OpenAI, or any
-OpenAI-compatible server (vLLM, LM Studio, a gateway)."""
+"""OpenAI-compatible chat completions over HTTP.
+
+Providers:
+
+OpenRouter, Qwen Cloud (DashScope / Model Studio), OpenAI, or any OpenAI-compatible server (vLLM, LM Studio, a gateway).
+"""
 
 from __future__ import annotations
 
@@ -28,6 +32,24 @@ _KEY_NAMES = {"openrouter": "OPENROUTER_API_KEY", "qwen": "QWEN_API_KEY", "opena
 
 
 class OpenAICompatibleModel:
+    """A model behind an OpenAI-compatible ``/chat/completions`` endpoint.
+
+    Args:
+        kind: Provider (``openrouter``, ``qwen``, ``openai``, ``openai_compatible``, ``gateway``).
+        base_url: Endpoint.
+        model: Model identifier.
+        api_key: Key of the provider.
+        fallback_models: OpenRouter fallbacks, tried in order.
+        require_free: Refuse non-free OpenRouter models (the free-only guard).
+        timeout_seconds: Per request.
+        reasoning_effort: Sent to reasoning models when set.
+        enable_thinking: Sent to Qwen3 hybrid-thinking models when set.
+        transport: HTTP transport (tests).
+
+    Raises:
+        LLMError: The provider's key is missing, or a paid model with the guard on.
+    """
+
     def __init__(
         self,
         *,
@@ -65,13 +87,25 @@ class OpenAICompatibleModel:
 
     @property
     def label(self) -> str:
+        """Model label (``<provider>/<model>``)."""
         return f"{self.kind}/{self.model}"
 
     @property
     def is_local(self) -> bool:
+        """Always False: requests leave the machine."""
         return False
 
     def body(self, messages: Sequence[Message], *, max_tokens: int, temperature: float) -> dict[str, Any]:
+        """Build the request body.
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Reply length limit.
+            temperature: Sampling temperature.
+
+        Returns:
+            The JSON body.
+        """
         body: dict[str, Any] = {
             "model": self.model,
             "messages": list(messages),
@@ -95,6 +129,21 @@ class OpenAICompatibleModel:
         return body
 
     def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:
+        """Ask the model.
+
+        Args:
+            messages: The chat messages.
+            max_tokens: Reply length limit.
+            temperature: Sampling temperature.
+
+        Returns:
+            The reply.
+
+        Raises:
+            RetryableLLMError: Rate limit or server error.
+            PolicyViolationError: A non-free model served the request with the guard on.
+            LLMError: Any other failure.
+        """
         body = self.body(messages, max_tokens=max_tokens, temperature=temperature)
         try:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as client:

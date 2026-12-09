@@ -84,8 +84,11 @@ def _cell(value: Any) -> Any:
 
 
 class TallyTools:
-    """The tool implementations (plain methods, so they are testable without a transport). Services are built on the
-    first call, so the server starts and lists its tools even while the database is still down."""
+    """The tool implementations (plain methods, so they are testable without a transport).
+
+    Services are built on the first call, so the server starts and lists its tools even while the database is still
+    down.
+    """
 
     def __init__(self, settings: Settings, *, services: Services | None = None, with_ask: bool = False) -> None:
         self.settings = settings
@@ -95,6 +98,7 @@ class TallyTools:
 
     # ---- setup ------------------------------------------------------------------------------------------------
     def services(self) -> Services:
+        """Return the services, built on first use."""
         if self._services is not None:
             return self._services
         with self._lock:
@@ -127,6 +131,14 @@ class TallyTools:
 
     # ---- tools ------------------------------------------------------------------------------------------------
     def describe_schema(self, question: str | None = None) -> dict[str, Any]:
+        """Describe the schema, or the part of it a question needs.
+
+        Args:
+            question: Restrict to what retrieval finds for this question.
+
+        Returns:
+            Tables, views, metrics, rules, synonyms, ambiguities, personal-data columns and limits.
+        """
         svc = self.services()
         catalog, layer, s = svc.catalog, svc.layer, svc.settings
         context = svc.retriever.retrieve(question) if question and question.strip() else None
@@ -181,6 +193,16 @@ class TallyTools:
         return {**result, "note": "valid; nothing was executed"}
 
     def run_sql(self, sql: str, max_rows: int = DEFAULT_RESULT_ROWS, purpose: str | None = None) -> dict[str, Any]:
+        """Validate and run one SELECT, and record it in the audit log.
+
+        Args:
+            sql: The query.
+            max_rows: Rows returned at most.
+            purpose: Why it runs (for the audit log).
+
+        Returns:
+            Columns, rows and the executed SQL, or the reasons it was blocked.
+        """
         svc = self.services()
         started = time.monotonic()
         result = self._run(svc, sql, max(1, min(max_rows, MAX_RESULT_ROWS)))
@@ -193,6 +215,16 @@ class TallyTools:
     def ask(
         self, question: str, conversation_id: str | None = None, clarification: dict[str, str] | None = None
     ) -> dict[str, Any]:
+        """Answer a question with the full agent.
+
+        Args:
+            question: The question.
+            conversation_id: Continue a conversation.
+            clarification: The option chosen for a pending ambiguity.
+
+        Returns:
+            The agent's result.
+        """
         svc = self.services()
         try:
             res = svc.agent.run(question, conversation_id=conversation_id, clarification=clarification)
@@ -334,6 +366,7 @@ class TallyTools:
             log.warning("mcp.audit_failed", error=type(exc).__name__)
 
     def close(self) -> None:
+        """Close the database connections."""
         if self._services is not None:
             self._services.close()
 
@@ -344,6 +377,14 @@ Sql = Annotated[str, Field(min_length=1, max_length=20_000, description="One Pos
 
 
 def build_server(tools: TallyTools) -> MCPServer:
+    """Register the tools on an MCP server.
+
+    Args:
+        tools: The implementation.
+
+    Returns:
+        The server.
+    """
     server: MCPServer = MCPServer(
         "tally",
         title="Tally (text-to-SQL guard)",
@@ -367,18 +408,24 @@ def build_server(tools: TallyTools) -> MCPServer:
             ),
         ] = None,
     ) -> dict[str, Any]:
-        """Tables, columns (types, keys, joins, sample values), semantic views, metric definitions, business rules,
+        """Describe the schema and the semantic layer.
+
+        Tables, columns (types, keys, joins, sample values), semantic views, metric definitions, business rules,
         synonyms, ambiguous terms, personal-data columns, the guard's limits and the pinned "today". Call this before
-        writing SQL."""
+        writing SQL.
+        """
         return tools.describe_schema(question)
 
     @server.tool(
         title="Validate SQL without running it", annotations=READ_ONLY.model_copy(update={"title": "Validate SQL"})
     )
     def validate_sql(sql: Sql) -> dict[str, Any]:
-        """Check a query with Tally's validator (one read-only SELECT, allow-listed tables, columns and functions, no
+        """Validate a query without running it.
+
+        Check a query with Tally's validator (one read-only SELECT, allow-listed tables, columns and functions, no
         personal data, LIMIT enforced) and its cost guard (EXPLAIN estimate). Returns the verdict, the reasons and the
-        exact SQL that would run. Nothing is executed."""
+        exact SQL that would run. Nothing is executed.
+        """
         return tools.validate_sql(sql)
 
     @server.tool(title="Run read-only SQL", annotations=READ_ONLY.model_copy(update={"title": "Run SQL"}))
@@ -391,10 +438,13 @@ def build_server(tools: TallyTools) -> MCPServer:
             str | None, Field(default=None, max_length=500, description="The user's question, for Tally's audit log.")
         ] = None,
     ) -> dict[str, Any]:
-        """Validate and execute one SELECT through Tally's guard: semantic views expanded, validator, cost guard, then
+        """Validate and run one SELECT through Tally's guard.
+
+        Validate and execute one SELECT through Tally's guard: semantic views expanded, validator, cost guard, then
         the read-only reader role in a READ ONLY transaction with a statement timeout and a row cap. Returns columns,
         rows (truncated, untrusted data), row count, the executed SQL and a chart suggestion; or status "blocked" /
-        "invalid" / "error" with the reasons. Every call is written to Tally's audit log."""
+        "invalid" / "error" with the reasons. Every call is written to Tally's audit log.
+        """
         return tools.run_sql(sql, max_rows, purpose)
 
     if tools.with_ask:
@@ -421,9 +471,12 @@ def build_server(tools: TallyTools) -> MCPServer:
                 str | None, Field(default=None, max_length=200, description="The chosen option's value.")
             ] = None,
         ) -> dict[str, Any]:
-            """Run Tally's full agent (retrieval, its own model writes the SQL, the same guard, self-correction, a
+            """Answer a question with Tally's full agent.
+
+            Run Tally's full agent (retrieval, its own model writes the SQL, the same guard, self-correction, a
             checked answer) with the provider in TALLY_LLM_PROVIDER. With the default offline demo model it only
-            knows the demo's saved and benchmark questions. Usually you do not need this: use run_sql."""
+            knows the demo's saved and benchmark questions. Usually you do not need this: use run_sql.
+            """
             clarification = (
                 {"id": clarification_id, "value": clarification_value}
                 if clarification_id and clarification_value
@@ -437,6 +490,15 @@ def build_server(tools: TallyTools) -> MCPServer:
 def serve(
     settings: Settings, *, http: bool = False, host: str = "127.0.0.1", port: int = 8765, with_ask: bool = False
 ) -> None:
+    """Run the MCP server until it is stopped.
+
+    Args:
+        settings: The settings.
+        http: Serve Streamable HTTP instead of stdio.
+        host: HTTP address.
+        port: HTTP port.
+        with_ask: Also offer the ``ask`` tool (calls the configured model).
+    """
     if not with_ask:
         settings = settings.model_copy(update={"embeddings": "off"})  # no cloud call at all without --with-ask
     tools = TallyTools(settings, with_ask=with_ask)

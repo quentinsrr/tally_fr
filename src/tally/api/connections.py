@@ -22,6 +22,8 @@ from tally.workspace.registry import Workspace, connection_layer, connection_set
 
 
 class ConnectionIn(BaseModel):
+    """A connection as the web form sends it (the password is optional on update: empty keeps the current one)."""
+
     id: str = Field(min_length=1, max_length=40)
     name: str = Field(min_length=1, max_length=120)
     dialect: str = Field(pattern="^(oracle|postgres)$")
@@ -41,6 +43,14 @@ class ConnectionIn(BaseModel):
         return [s for s in re.split(r"[\s,;]+", value) if s] if isinstance(value, str) else value
 
     def connection(self, layer_yaml: str = "") -> Connection:
+        """Convert the form into a stored connection.
+
+        Args:
+            layer_yaml: The connection's semantic layer.
+
+        Returns:
+            The connection.
+        """
         return Connection(
             id=self.id.strip().lower(),
             name=self.name.strip(),
@@ -71,6 +81,12 @@ def _existing(workspace: Workspace, connection_id: str) -> Connection:
 
 
 def connection_routes() -> APIRouter:
+    """Build the routes of the database screens (administrators only).
+
+    Returns:
+        The router of ``/api/connections``: connections, connection test, tables, semantic layer and its
+        versions, rules and vocabulary.
+    """
     router = APIRouter(prefix="/api/connections", tags=["connections"])
 
     @router.get("")
@@ -145,8 +161,11 @@ def connection_routes() -> APIRouter:
         dry_run: Annotated[bool, Body(embed=True)] = False,
         source: Annotated[str, Body(embed=True, pattern="^(editor|import)$")] = "editor",
     ) -> dict[str, Any]:
-        """Check the layer (syntax, references, against the live database), then save it unless problems are found
-        (force=true saves anyway, e.g. while a grant is pending; dry_run=true only checks)."""
+        """Check a semantic layer and save it as a new version.
+
+        Check the layer (syntax, references, against the live database), then save it unless problems are found
+        (force=true saves anyway, e.g. while a grant is pending; dry_run=true only checks).
+        """
         workspace = _workspace(request)
         connection = _existing(workspace, connection_id)
         return _check_and_save(workspace, connection, yaml_text, force, author=_name(admin), source=source,
@@ -234,11 +253,15 @@ _Words = Annotated[list[Annotated[str, Field(max_length=120)]], Field(max_length
 
 
 class SynonymIn(BaseModel):
+    """A term of the vocabulary and the users' words for it."""
+
     term: Annotated[str, Field(max_length=120)]
     words: _Words
 
 
 class MetricIn(BaseModel):
+    """A metric as the Rules and vocabulary screen sends it."""
+
     name: Annotated[str, Field(min_length=1, max_length=80)]
     description: _Text
     synonyms: _Words = Field(default_factory=list)
@@ -247,6 +270,8 @@ class MetricIn(BaseModel):
 
 
 class ViewIn(BaseModel):
+    """A semantic view as the Rules and vocabulary screen sends it."""
+
     name: Annotated[str, Field(min_length=1, max_length=80)]
     description: _Text
     synonyms: _Words = Field(default_factory=list)
@@ -256,6 +281,8 @@ class ViewIn(BaseModel):
 
 
 class Vocabulary(BaseModel):
+    """The parts of the layer the Rules and vocabulary screen edits (None leaves a part unchanged)."""
+
     description: _Text | None = None
     rules: Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=100)] | None = None
     synonyms: Annotated[list[SynonymIn], Field(max_length=500)] | None = None
@@ -265,6 +292,8 @@ class Vocabulary(BaseModel):
 
 
 class TableExposure(BaseModel):
+    """Changes of one table from the Tables screen (None leaves a part unchanged)."""
+
     allowed: bool = True
     pii: list[str] = Field(default_factory=list, max_length=2000)
     description: str | None = Field(default=None, max_length=2000)

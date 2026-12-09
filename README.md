@@ -98,6 +98,7 @@ et les notes de la couche sémantique. Le score se rejoue depuis l'écran « Év
 python -m pytest -q                       # tests (PostgreSQL : TEST_DATABASE_URL ; Oracle : TEST_ORACLE_ADMIN_URL)
 ruff check src tests && ruff format --check src tests && mypy
 cd web && npx tsc --noEmit && npx eslint .
+sphinx-build -b html docs docs/_build/html  # documentation du code (docstrings Google, napoleon) : docs/_build/html/index.html
 ```
 
 Code : `src/tally/` (agent, validateur, couche sémantique, API FastAPI, gestion des bases dans `workspace/`),

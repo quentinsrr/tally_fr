@@ -1,4 +1,4 @@
-"""Evaluation results for the web app: run summaries from results/*.json, without the per-item SQL and answers."""
+"""Evaluation results for the web app: run summaries from ``results/*.json``, without the per-item SQL and answers."""
 
 from __future__ import annotations
 
@@ -11,6 +11,14 @@ ITEM_FIELDS = ("id", "category", "expect", "status", "correct", "clarified", "bl
 
 
 def load_results(directory: Path) -> dict[str, Any]:
+    """Read the saved benchmark runs of a directory.
+
+    Args:
+        directory: Directory of JSON runs.
+
+    Returns:
+        The runs and extra data.
+    """
     runs: list[dict[str, Any]] = []
     extra: dict[str, Any] = {}
     if not directory.exists():

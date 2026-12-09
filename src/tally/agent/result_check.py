@@ -80,14 +80,19 @@ def _tokens(name: str) -> list[str]:
 
 @dataclass(frozen=True)
 class Expectations:
+    """What the question implies about the result: time grains and dimensions expected."""
+
     grains: tuple[str, ...] = ()
     dimensions: tuple[str, ...] = ()
     top_n: int | None = None
 
 
 def expectations(question: str, known_dimensions: Iterable[str] = ()) -> Expectations:
-    """What the result should look like. `known_dimensions`: column, table and synonym names of the catalog; a
-    "by <word>" is only checked when the word is one of them, so free text ("by the way") is ignored."""
+    """What the result should look like.
+
+    `known_dimensions`: column, table and synonym names of the catalog; a "by <word>" is only checked when the word is
+    one of them, so free text ("by the way") is ignored.
+    """
     text = normalize(question)
     grains = []
     for grain, (pattern, _) in _GRAINS.items():
@@ -109,6 +114,16 @@ def expectations(question: str, known_dimensions: Iterable[str] = ()) -> Expecta
 
 
 def has_time_column(columns: Sequence[str], column_types: Sequence[str], grain: str | None = None) -> bool:
+    """Tell whether the result has a time column, of the given grain if any.
+
+    Args:
+        columns: Column names.
+        column_types: Column types.
+        grain: Expected grain (day, month...), or None for any.
+
+    Returns:
+        True when one is found.
+    """
     fragments = _GRAINS[grain][1] if grain else tuple(f for _, frags in _GRAINS.values() for f in frags)
     for index, name in enumerate(columns):
         tokens = _tokens(name)

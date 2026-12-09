@@ -84,6 +84,11 @@ class Connection:
     updated_at: str = ""
 
     def check(self) -> None:
+        """Check the identifier, dialect and fields of the connection.
+
+        Raises:
+            ValueError: With the first problem found.
+        """
         if not _SLUG.match(self.id):
             raise ValueError("identifier: lower-case letters, digits, - and _ (40 characters at most)")
         if self.dialect not in DIALECTS:
@@ -105,6 +110,7 @@ class Connection:
         return f"{scheme}://{credentials}@{self.host}:{self.port}/{quote(self.database, safe='')}"
 
     def public(self) -> dict[str, Any]:
+        """Return the connection without its password (for the API)."""
         data = asdict(self)
         data.pop("password")
         data.pop("layer_yaml")
@@ -114,6 +120,15 @@ class Connection:
 
 
 class AppDatabase:
+    """The application database (SQLite): connections, layers and versions, accounts, history, settings.
+
+    Passwords of the databases are encrypted with the secret key.
+
+    Args:
+        path: The SQLite file (created with mode 600).
+        box: Encrypts and decrypts the passwords.
+    """
+
     def __init__(self, path: Path, box: SecretBox) -> None:
         self.path = path
         self.box = box
@@ -152,10 +167,19 @@ class AppDatabase:
         return Connection(**data)
 
     def connections(self) -> list[Connection]:
+        """Return every connection, by name."""
         with self._connect() as conn:
             return [self._row(r) for r in conn.execute("SELECT * FROM connections ORDER BY name")]
 
     def get(self, connection_id: str) -> Connection | None:
+        """Return a connection.
+
+        Args:
+            connection_id: Its identifier.
+
+        Returns:
+            The connection (password decrypted), or None.
+        """
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM connections WHERE id = ?", (connection_id,)).fetchone()
         return self._row(row) if row else None
@@ -234,6 +258,15 @@ class AppDatabase:
         return [dict(r) for r in rows]
 
     def layer_version(self, connection_id: str, version_id: int) -> str | None:
+        """Return the YAML of a version of a connection's layer.
+
+        Args:
+            connection_id: The connection.
+            version_id: The version.
+
+        Returns:
+            The YAML, or None.
+        """
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT yaml FROM layer_versions WHERE connection_id = ? AND id = ?", (connection_id, version_id)
@@ -241,6 +274,7 @@ class AppDatabase:
         return str(row["yaml"]) if row else None
 
     def setting_overrides(self) -> dict[str, Any]:
+        """Return the settings changed from the Settings screen."""
         with self._connect() as conn:
             return {r["key"]: json.loads(r["value"]) for r in conn.execute("SELECT key, value FROM app_settings")}
 
@@ -260,5 +294,13 @@ class AppDatabase:
                     )
 
     def delete(self, connection_id: str) -> bool:
+        """Delete a connection (its layer versions and user access go with it).
+
+        Args:
+            connection_id: The connection.
+
+        Returns:
+            True if it existed.
+        """
         with self._lock, self._connect() as conn:
             return conn.execute("DELETE FROM connections WHERE id = ?", (connection_id,)).rowcount > 0

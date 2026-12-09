@@ -37,15 +37,27 @@ INDEXES = [
 
 @dataclass(frozen=True)
 class SeedReport:
+    """What the demo seeding wrote: rows per table and duration."""
+
     counts: dict[str, int]
     seconds: float
 
     @property
     def total_rows(self) -> int:
+        """Total number of rows written."""
         return sum(self.counts.values())
 
 
 def is_seeded(conn: psycopg.Connection, schema: str) -> bool:
+    """Tell whether the demo schema already holds data.
+
+    Args:
+        conn: Owner connection.
+        schema: Demo schema.
+
+    Returns:
+        True when the orders table exists.
+    """
     row = conn.execute("SELECT to_regclass(%s)", (f"{schema}.orders",)).fetchone()
     if row is None or row[0] is None:
         return False
@@ -67,6 +79,24 @@ def seed(
     reset: bool = True,
     rls: bool = False,
 ) -> SeedReport:
+    """Create and fill the PostgreSQL demo database, with its read-only roles.
+
+    Args:
+        conn: Owner connection.
+        schema: Demo schema.
+        reader_role: Read-only role.
+        reader_password: Its password.
+        scoped_role: Read-only role limited to a region (row-level security).
+        statement_timeout_ms: Statement timeout of the roles.
+        app_schema: Tally's own schema.
+        seed_value: Random seed.
+        scale: Data volume factor.
+        reset: Drop existing data first.
+        rls: Turn row-level security on.
+
+    Returns:
+        The report.
+    """
     started = time.monotonic()
     tables = generate(seed_value, scale)
     ddl = resources.files("tally.demo").joinpath("schema.sql").read_text(encoding="utf-8")

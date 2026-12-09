@@ -1,4 +1,6 @@
-"""The agent loop: clarify -> retrieve -> plan and write SQL -> expand semantic views -> validate -> cost guard ->
+"""The agent loop, from the question to a checked answer.
+
+The agent loop: clarify -> retrieve -> plan and write SQL -> expand semantic views -> validate -> cost guard ->
 execute read-only -> self-correct on errors or empty results (bounded) -> chart -> answer -> number check.
 
 Each stage emits a step event, which the API streams to the browser as server-sent events.
@@ -62,6 +64,8 @@ ONE_RETRY_CODES = frozenset({"function_not_allowed"})
 
 @dataclass
 class AgentConfig:
+    """Knobs of the agent loop, from the settings (clarification policy, corrections, limits, language...)."""
+
     clarify_policy: str = "ask"
     max_corrections: int = 2
     retrieval_mode: str = "retrieval"
@@ -82,6 +86,8 @@ class AgentConfig:
 
 @dataclass
 class Step:
+    """One step of the loop, streamed to the browser (kind, title, status, duration, detail)."""
+
     kind: str
     title: str
     detail: dict[str, Any] = field(default_factory=dict)
@@ -90,6 +96,8 @@ class Step:
 
 @dataclass
 class Attempt:
+    """One SQL attempt: what the model wrote, how far it went and why it stopped (for the trace)."""
+
     sql: str
     stage: str
     """parse | validation | cost | execution | empty | ok | refused | clarify"""
@@ -103,6 +111,8 @@ class Attempt:
 
 @dataclass
 class AgentResult:
+    """Everything the loop produced for a question: SQL, rows, chart, answer, checks, steps and timings."""
+
     conversation_id: str
     question: str
     status: str = "error"
@@ -146,6 +156,7 @@ class AgentResult:
     db_ms: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the result as a JSON-ready dict."""
         return asdict(self)
 
 
@@ -161,6 +172,19 @@ def _display(result: AgentResult) -> dict[str, Any]:
 
 
 class Agent:
+    """The text-to-SQL agent of one database.
+
+    Args:
+        catalog: Schema and semantic layer.
+        retriever: Picks the schema context of a question.
+        validator: Static checks of the SQL.
+        executor: Runs the SQL read-only.
+        llm: Model that writes the SQL.
+        store: Conversations and audit log.
+        config: Knobs of the loop.
+        answer_llm: Model that writes the answer (default: ``llm``).
+    """
+
     def __init__(
         self,
         *,
@@ -194,6 +218,17 @@ class Agent:
         clarification: dict[str, str] | None = None,
         emit: Emit | None = None,
     ) -> AgentResult:
+        """Answer a question.
+
+        Args:
+            question: The question, or the label of a clarification option.
+            conversation_id: Continue this conversation (None starts one).
+            clarification: The option chosen for a pending ambiguity (``id`` and ``value``).
+            emit: Called with each event (``step``, ``done``...) as it happens, for streaming.
+
+        Returns:
+            The result; errors are reported in it, not raised.
+        """
         started = time.monotonic()
         cid = conversation_id or self.store.new_conversation(question[:200])
         turns = self.store.turns(cid)
@@ -227,8 +262,11 @@ class Agent:
         clarification: dict[str, str] | None,
         resolved: dict[str, str],
     ) -> None:
-        """If the previous turn asked a clarifying question, an option pick (or a reply naming one) answers it and
-        the original question runs again with that choice."""
+        """Resolve a pending clarification from the user's reply.
+
+        If the previous turn asked a clarifying question, an option pick (or a reply naming one) answers it and
+        the original question runs again with that choice.
+        """
         if not turns or turns[-1].status != "clarification" or not turns[-1].pending_clarification:
             if clarification and clarification.get("id") and clarification.get("value"):
                 resolved[clarification["id"]] = clarification["value"]
@@ -605,9 +643,12 @@ class Agent:
         return completion.text
 
     def _write_trace(self, result: AgentResult, sink: _Sink) -> None:
-        """Everything needed to see why a query was wrong: the exact prompts, each attempt's raw, expanded and
+        """Write the debugging trace of a question to the trace directory.
+
+        Everything needed to see why a query was wrong: the exact prompts, each attempt's raw, expanded and
         executed SQL with its violations, plan cost and error, the result shape checks and the answer check.
-        Rows are cut to 20; a trace never leaves the machine."""
+        Rows are cut to 20; a trace never leaves the machine.
+        """
         directory = self.config.trace_dir
         if directory is None:
             return
@@ -704,8 +745,11 @@ class Agent:
         )
 
     def _name_conversation(self, result: AgentResult) -> None:
-        """A short title for the history list, like a chat app, written by the model in the background; the
-        question itself stays the title if the model fails."""
+        """Give the conversation a short title, in the background.
+
+        A short title for the history list, like a chat app, written by the model in the background; the
+        question itself stays the title if the model fails.
+        """
         french = self._language() == "fr"
         instruction = (
             "Résume cette question en un titre de 2 à 6 mots, en français, en reprenant ses mots et sans rien "

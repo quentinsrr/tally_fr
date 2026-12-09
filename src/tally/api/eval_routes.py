@@ -33,6 +33,11 @@ def _problem(exc: Exception) -> HTTPException:
 
 
 def eval_routes() -> APIRouter:
+    """Build the routes of the per-database evaluation screen.
+
+    Returns:
+        The router.
+    """
     router = APIRouter(prefix="/api/connections/{connection_id}/eval", tags=["evaluation"])
 
     @router.get("/items")

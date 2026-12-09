@@ -36,6 +36,8 @@ SMALL_INT_LIMIT = 12
 
 @dataclass(frozen=True)
 class FoundNumber:
+    """A number found in an answer: its text and its value."""
+
     text: str
     value: float
     unit: float
@@ -45,6 +47,8 @@ class FoundNumber:
 
 @dataclass
 class AnswerCheck:
+    """Result of checking an answer's numbers against the query result."""
+
     ok: bool
     numbers: list[str] = field(default_factory=list)
     unsupported: list[str] = field(default_factory=list)
@@ -52,10 +56,20 @@ class AnswerCheck:
     """What the answer claims that the result does not support (time grain, currency): see result_check."""
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the check as a JSON-ready dict."""
         return {"ok": self.ok, "numbers": self.numbers, "unsupported": self.unsupported, "issues": self.issues}
 
 
 def extract_numbers(text: str, language: str = "en") -> list[FoundNumber]:
+    """Find the numbers written in a text.
+
+    Args:
+        text: The answer.
+        language: ``fr`` reads French separators (space for thousands, comma for decimals).
+
+    Returns:
+        The numbers found.
+    """
     found: list[FoundNumber] = []
     french = language == "fr"
     for match in (_NUMBER_FR if french else _NUMBER).finditer(text):
@@ -82,6 +96,15 @@ def extract_numbers(text: str, language: str = "en") -> list[FoundNumber]:
 
 
 def reference_values(rows: Iterable[Sequence[Any]], extra_texts: Iterable[str] = ()) -> list[float]:
+    """Collect the numbers an answer may quote: the cells of the result and those of extra texts.
+
+    Args:
+        rows: The result rows.
+        extra_texts: Other texts the answer may quote (the question...).
+
+    Returns:
+        The values.
+    """
     values: list[float] = []
     for row in rows:
         for cell in row:
@@ -179,8 +202,10 @@ _MONEY_WORDS = ("revenue", "amount", "price", "cost", "sales", "montant", "chiff
 
 
 def format_number(value: Any, column: str = "", currency: str = "", language: str = "en") -> str:
-    """`currency`: the semantic layer's ISO code. Without one, only columns named *_usd get a "$" (the demo).
-    French: 1 234,50 €, 12,5 %."""
+    """`currency`: the semantic layer's ISO code.
+
+    Without one, only columns named ``*_usd`` get a "$" (the demo). French: 1 234,50 €, 12,5 %.
+    """
     french = language == "fr"
     if value is None:
         return "aucune valeur" if french else "no value"

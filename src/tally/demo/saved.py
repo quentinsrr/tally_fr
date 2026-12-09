@@ -1,5 +1,8 @@
-"""Saved questions shown in the web app for the Lumora demo (same wording as benchmark items, so the offline
-demo model can answer each one)."""
+"""Saved questions of the Lumora demo.
+
+Saved questions shown in the web app for the Lumora demo (same wording as benchmark items, so the offline
+demo model can answer each one).
+"""
 
 DEMO_SAVED_QUESTIONS = [
     ("What was net revenue by region last calendar quarter vs the one before?", "Period over period", "revenue"),
