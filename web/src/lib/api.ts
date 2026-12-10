@@ -361,6 +361,7 @@ export const api = {
   health: () => json<Health>("/health"),
   conversations: () => json<ConversationSummary[]>("/api/conversations"),
   conversation: (id: string) => json<{ id: string; turns: StoredTurn[] }>(`/api/conversations/${id}`),
+  runs: () => json<LiveRun[]>("/api/runs"),
   renameConversation: (id: string, title: string) => json<{ id: string; title: string }>(`/api/conversations/${id}`, send("PATCH", { title })),
   deleteConversation: (id: string) => json<void>(`/api/conversations/${id}`, send("DELETE")),
   saved: () => json<Saved[]>("/api/saved"),
@@ -412,21 +413,14 @@ export const api = {
 };
 
 export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null;
-  sql_only?: boolean };
+  sql_only?: boolean; thread?: string };
 
-/** POST /api/ask/stream and call back for each server-sent event. */
-export async function askStream(
-  body: AskBody,
-  onStep: (step: Step) => void,
-  signal?: AbortSignal,
-): Promise<AgentResult> {
-  const res = await fetch(`${API_URL}/api/ask/stream`, {
-    method: "POST",
-    credentials: "include",
-    headers: headers(),
-    body: JSON.stringify(body),
-    signal,
-  });
+/** A question the server is answering (or just answered), listed by /api/runs. */
+export type LiveRun = { id: string; connection: string; thread: string; question: string; conversation_id: string | null;
+  done: boolean; started: number };
+
+/** Read a server-sent event stream to its result, calling back for each step. */
+async function readStream(res: Response, onStep: (step: Step) => void): Promise<AgentResult> {
   if (!res.ok) throw await failure(res);
   if (!res.body) throw new Error("réponse vide");
   const reader = res.body.getReader();
@@ -454,4 +448,21 @@ export async function askStream(
   }
   if (!done) throw new Error("le flux s'est terminé sans résultat");
   return done;
+}
+
+/** POST /api/ask/stream on the given database (the chosen one by default) and follow it to its result. */
+export async function askStream(body: AskBody, onStep: (step: Step) => void, connection?: string): Promise<AgentResult> {
+  const res = await fetch(`${API_URL}/api/ask/stream`, {
+    method: "POST",
+    credentials: "include",
+    headers: headers(connection ? { "X-Tally-Connection": connection } : undefined),
+    body: JSON.stringify(body),
+  });
+  return readStream(res, onStep);
+}
+
+/** Follow a question already running on the server (after a reload): its steps so far, then the rest. */
+export async function followRun(id: string, onStep: (step: Step) => void): Promise<AgentResult> {
+  const res = await fetch(`${API_URL}/api/runs/${id}/stream`, { credentials: "include", headers: headers() });
+  return readStream(res, onStep);
 }

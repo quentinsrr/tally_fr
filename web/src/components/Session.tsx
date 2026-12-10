@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { api, ApiError, currentConnection, setCurrentConnection, type ConnectionSummary, type Me } from "@/lib/api";
 import { LogoMark } from "./icons";
@@ -65,8 +65,9 @@ export function Session({ children }: { children: ReactNode }) {
     connections,
     connection,
     chooseConnection: (id) => {
+      // No reload: the questions in progress go on (components/Runs), the pages below <PerDatabase> start afresh.
       setCurrentConnection(id);
-      window.location.reload(); // every page reloads its data for the new database
+      setConnection(id);
     },
     refresh: () => void load(),
     logout: () => {
@@ -202,4 +203,10 @@ function Login({ onDone }: { onDone: () => void }) {
       </form>
     </div>
   );
+}
+
+/** Remounts its content when another database is chosen, so every page loads that database's data afresh. */
+export function PerDatabase({ children }: { children: ReactNode }) {
+  const { connection } = useSession();
+  return <Fragment key={connection}>{children}</Fragment>;
 }

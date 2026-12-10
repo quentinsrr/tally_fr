@@ -149,3 +149,15 @@ def test_audit_log_lists_questions_without_result_data(client: TestClient) -> No
 def test_evaluation_results_endpoint(client: TestClient) -> None:
     body = client.get("/api/eval").json()
     assert "runs" in body
+
+
+def test_a_question_can_be_followed_again_after_the_page_left(client: TestClient) -> None:
+    first = sse_events(client.post("/api/ask/stream", json={"question": HERO, "thread": "tab-7"}).text)
+    assert first[0][0] == "run" and first[0][1]["thread"] == "tab-7"
+    run_id = first[0][1]["id"]
+    listed = [r for r in client.get("/api/runs").json() if r["id"] == run_id]
+    assert listed and listed[0]["done"] is True and listed[0]["question"] == HERO
+    again = sse_events(client.get(f"/api/runs/{run_id}/stream").text)
+    assert [e for e, _ in again] == [e for e, _ in first[1:]]
+    assert again[-1][0] == "done" and again[-1][1]["status"] == "answered"
+    assert client.get("/api/runs/unknown/stream").status_code == 404

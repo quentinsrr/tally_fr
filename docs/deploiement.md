@@ -203,6 +203,15 @@ l'utilisateur voit sa place dans la frise (« En attente du modèle : 1 question
   et compte les refus, les attentes dépassées et les erreurs « mémoire GPU ». Le nombre de créneaux et la taille de
   la file s'y règlent aussi, sans redémarrer.
 
+### Questions en cours et navigation
+
+Une question continue sur le serveur quoi que fasse la page : changer d'écran, de conversation ou de base, ou
+recharger la page, ne l'arrête pas. Le serveur garde en mémoire les questions en cours de chaque utilisateur
+(`/api/runs`) ; une page rechargée les retrouve et reprend leur affichage. Le navigateur envoie au plus 3 questions à
+la fois, les suivantes attendent leur tour, notées dans le navigateur. Dans une même conversation, une question de
+suite attend la réponse de la précédente. Limite : cette liste est en mémoire, un redémarrage du serveur perd les
+questions en cours.
+
 ## 9. vLLM (serveur NVIDIA, plusieurs utilisateurs)
 
 Ollama traite les questions une par une sur chaque carte. vLLM, lui, en traite des dizaines ensemble sur la même carte

@@ -1,27 +1,31 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { api, askStream, storedResult, type AskBody, type Step } from "@/lib/api";
+import { api, askStream, followRun, storedResult, type AgentResult, type AskBody, type Step } from "@/lib/api";
+import { useSession } from "./Session";
 import type { Turn } from "./TurnView";
 
 /**
- * The questions being asked, kept above the pages: leaving « Demander » for another screen or another conversation
- * does not stop them, and their answers are there on return.
+ * The questions being asked, kept above the pages: changing page, conversation or database does not stop them, and
+ * a reloaded page gets them back.
  *
- * - Several conversations can run at once, but at most MAX_STREAMS questions are sent to the server together
- *   (the browser opens only a few connections per server, and the model queue does the rest); the others wait here.
+ * - The server keeps each question running and its steps (/api/runs): after a reload, the page reattaches to them.
+ * - At most MAX_STREAMS questions are sent to the server together (the browser opens only a few connections per
+ *   server, the model queue does the rest); the others wait here, written down so a reload does not lose them.
  * - In one conversation, a question waits for the previous one: a follow-up needs its answer.
  */
-export type Thread = { key: string; conversationId: string | null; turns: Turn[] };
+export type Thread = { key: string; connection: string; conversationId: string | null; turns: Turn[] };
 
 const MAX_STREAMS = 3;
+const WAITING_KEY = "tally:waiting";
+
+type Waiting = { key: string; connection: string; turnId: string; body: Omit<AskBody, "conversation_id">; shown: string };
 
 type RunsValue = {
   threads: Record<string, Thread>;
   current: string;
   running: number;
-  /** Questions still waiting or running, per thread. */
   pending: (key: string) => number;
   select: (key: string) => void;
   startNew: () => void;
@@ -40,16 +44,26 @@ export function useRuns(): RunsValue {
 }
 
 const waitStep = (title: string): Step => ({ kind: "queue", title, detail: {}, ms: 0 });
+const newKey = () => `new-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+function readWaiting(): Waiting[] {
+  try {
+    return JSON.parse(window.localStorage.getItem(WAITING_KEY) ?? "[]") as Waiting[];
+  } catch {
+    return [];
+  }
+}
 
 export function Runs({ children }: { children: ReactNode }) {
-  const [threads, setThreads] = useState<Record<string, Thread>>(() => ({ "new-0": { key: "new-0", conversationId: null, turns: [] } }));
-  const [current, setCurrent] = useState("new-0");
+  const { connection } = useSession();
+  const [threads, setThreads] = useState<Record<string, Thread>>({});
+  const [currentBy, setCurrentBy] = useState<Record<string, string>>({});
   const [pendingByThread, setPending] = useState<Record<string, number>>({});
   const conversationIds = useRef<Record<string, string | null>>({});
   const tails = useRef<Record<string, Promise<void> | undefined>>({});
   const streams = useRef({ active: 0, waiting: [] as (() => void)[] });
+  const waiting = useRef<Waiting[]>([]);
   const listeners = useRef(new Set<() => void>());
-  const counter = useRef(0);
 
   const patchThread = useCallback((key: string, fn: (t: Thread) => Thread) => {
     setThreads((all) => (all[key] ? { ...all, [key]: fn(all[key]) } : all));
@@ -59,6 +73,11 @@ export function Runs({ children }: { children: ReactNode }) {
       patchThread(key, (t) => ({ ...t, turns: t.turns.map((turn) => (turn.id === id ? fn(turn) : turn)) })),
     [patchThread],
   );
+  const addThread = useCallback((thread: Thread) => {
+    conversationIds.current[thread.key] ??= thread.conversationId;
+    setThreads((all) => (all[thread.key] ? all : { ...all, [thread.key]: thread }));
+  }, []);
+  const saveWaiting = () => window.localStorage.setItem(WAITING_KEY, JSON.stringify(waiting.current));
 
   const acquire = useCallback(async (onWait: () => void) => {
     const s = streams.current;
@@ -74,68 +93,156 @@ export function Runs({ children }: { children: ReactNode }) {
     s.waiting.shift()?.();
   }, []);
 
-  const startNew = useCallback(() => {
-    counter.current += 1;
-    const key = `new-${counter.current}`;
-    setThreads((all) => ({ ...all, [key]: { key, conversationId: null, turns: [] } }));
-    setCurrent(key);
+  /** Chain a job after the thread's previous question, counting it as pending until it ends; true when it waits. */
+  const chain = useCallback((key: string, job: () => Promise<void>) => {
+    setPending((p) => ({ ...p, [key]: (p[key] ?? 0) + 1 }));
+    const previous = tails.current[key];
+    const tail = (async () => {
+      await previous;
+      try {
+        await job();
+      } finally {
+        setPending((p) => ({ ...p, [key]: (p[key] ?? 1) - 1 }));
+        listeners.current.forEach((listener) => listener());
+      }
+    })();
+    tails.current[key] = tail;
+    void tail.finally(() => {
+      if (tails.current[key] === tail) delete tails.current[key];
+    });
+    return previous !== undefined;
   }, []);
 
-  const open = useCallback(async (conversationId: string) => {
-    const known = Object.values(threads).find((t) => t.conversationId === conversationId);
-    if (known) {
-      setCurrent(known.key);
-      return;
-    }
-    const conversation = await api.conversation(conversationId);
-    const key = `conv-${conversationId}`;
-    conversationIds.current[key] = conversationId;
-    setThreads((all) => ({
-      ...all,
-      [key]: {
+  const finish = useCallback(
+    (key: string, id: string, result: AgentResult) => {
+      conversationIds.current[key] = result.conversation_id;
+      patchTurn(key, id, (turn) => ({ ...turn, result }));
+      patchThread(key, (t) => ({ ...t, conversationId: result.conversation_id }));
+    },
+    [patchThread, patchTurn],
+  );
+  const fail = useCallback(
+    (key: string, id: string, error: unknown) =>
+      patchTurn(key, id, (turn) => ({ ...turn, error: `La requête a échoué : ${error instanceof Error ? error.message : String(error)}` })),
+    [patchTurn],
+  );
+  const onStep = useCallback(
+    (key: string, id: string) => (step: Step) => patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, step] })),
+    [patchTurn],
+  );
+
+  /** Queue a question in its thread: it waits for the previous one, then for a free stream, then runs. */
+  const enqueue = useCallback(
+    (item: Waiting) => {
+      waiting.current.push(item);
+      saveWaiting();
+      const { key, turnId: id } = item;
+      const queued = chain(key, async () => {
+        await acquire(() => patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, waitStep("En attente : d’autres questions sont en cours")] })));
+        waiting.current = waiting.current.filter((w) => w.turnId !== id);
+        saveWaiting();
+        try {
+          const body = { ...item.body, conversation_id: conversationIds.current[key] ?? null, thread: key };
+          finish(key, id, await askStream(body, onStep(key, id), item.connection));
+        } catch (error) {
+          fail(key, id, error);
+        } finally {
+          release();
+        }
+      });
+      if (queued) patchTurn(key, id, (turn) => ({ ...turn, steps: [waitStep("En attente de la question précédente de cette conversation"), ...turn.steps] }));
+    },
+    [acquire, chain, fail, finish, onStep, patchTurn, release],
+  );
+
+  // Once per page: put back the questions the server is still answering, then those that waited here.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current) return;
+    restored.current = true;
+    void (async () => {
+      const left = readWaiting();
+      const runs = await api.runs().catch(() => []);
+      const byThread = new Map<string, typeof runs>();
+      for (const run of runs) if (run.thread) byThread.set(run.thread, [...(byThread.get(run.thread) ?? []), run]);
+      for (const [key, list] of byThread) {
+        // Only threads still in use: a question running, or one waiting after it.
+        if (!list.some((r) => !r.done) && !left.some((w) => w.key === key)) {
+          byThread.delete(key);
+          continue;
+        }
+        const first = list[0];
+        let earlier: Turn[] = [];
+        if (first.conversation_id) {
+          const id = first.conversation_id;
+          const conversation = await api.conversation(id).catch(() => null);
+          earlier = (conversation?.turns ?? [])
+            .filter((t) => Date.parse(t.created_at) / 1000 < first.started)
+            .map((t) => ({ id: t.id, question: t.question, steps: [], result: storedResult(id, t), error: null }));
+        }
+        addThread({
+          key,
+          connection: first.connection,
+          conversationId: first.conversation_id,
+          turns: [...earlier, ...list.map((r) => ({ id: r.id, question: r.question, steps: [], result: null, error: null }))],
+        });
+        for (const run of list) {
+          chain(key, async () => {
+            try {
+              finish(key, run.id, await followRun(run.id, onStep(key, run.id)));
+            } catch (error) {
+              fail(key, run.id, error);
+            }
+          });
+        }
+      }
+      for (const item of left) {
+        addThread({ key: item.key, connection: item.connection, conversationId: null, turns: [] });
+        patchThread(item.key, (t) => ({ ...t, turns: [...t.turns, { id: item.turnId, question: item.shown, steps: [], result: null, error: null }] }));
+        enqueue(item);
+      }
+      const back: { thread: string; connection: string }[][] = [...byThread.values(), ...left.map((w) => [{ thread: w.key, connection: w.connection }])];
+      for (const [run] of back) setCurrentBy((c) => (c[run.connection] ? c : { ...c, [run.connection]: run.thread }));
+    })();
+  }, [addThread, chain, enqueue, fail, finish, onStep, patchThread]);
+
+  // Each database has its own conversation on screen; none yet = an empty one, created by its first question.
+  const current = currentBy[connection] ?? "";
+
+  const select = useCallback((key: string) => setCurrentBy((c) => ({ ...c, [connection]: key })), [connection]);
+
+  const startNew = useCallback(() => select(""), [select]);
+
+  const open = useCallback(
+    async (conversationId: string) => {
+      const known = Object.values(threads).find((t) => t.conversationId === conversationId);
+      if (known) return select(known.key);
+      const conversation = await api.conversation(conversationId);
+      const key = `conv-${conversationId}`;
+      addThread({
         key,
+        connection,
         conversationId,
         turns: conversation.turns.map((t) => ({ id: t.id, question: t.question, steps: [], result: storedResult(conversationId, t), error: null })),
-      },
-    }));
-    setCurrent(key);
-  }, [threads]);
+      });
+      select(key);
+    },
+    [addThread, connection, select, threads],
+  );
 
   const send = useCallback(
     (body: Omit<AskBody, "conversation_id">, shown: string) => {
-      const key = current;
-      const id = `${Date.now()}-${Math.random()}`;
-      const previous = tails.current[key];
-      patchThread(key, (t) => ({
-        ...t,
-        turns: [...t.turns, { id, question: shown, steps: previous ? [waitStep("En attente de la question précédente de cette conversation")] : [], result: null, error: null }],
-      }));
-      setPending((p) => ({ ...p, [key]: (p[key] ?? 0) + 1 }));
-      const run = async () => {
-        await previous;
-        await acquire(() => patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, waitStep("En attente : d’autres questions sont en cours")] })));
-        try {
-          const result = await askStream({ ...body, conversation_id: conversationIds.current[key] ?? null }, (step) =>
-            patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, step] })),
-          );
-          conversationIds.current[key] = result.conversation_id;
-          patchTurn(key, id, (turn) => ({ ...turn, result }));
-          patchThread(key, (t) => ({ ...t, conversationId: result.conversation_id }));
-        } catch (error) {
-          patchTurn(key, id, (turn) => ({ ...turn, error: `La requête a échoué : ${error instanceof Error ? error.message : String(error)}` }));
-        } finally {
-          release();
-          setPending((p) => ({ ...p, [key]: (p[key] ?? 1) - 1 }));
-          listeners.current.forEach((listener) => listener());
-        }
-      };
-      const tail = run();
-      tails.current[key] = tail;
-      void tail.finally(() => {
-        if (tails.current[key] === tail) delete tails.current[key];
-      });
+      const key = current || newKey();
+      const turnId = `${Date.now()}-${Math.random()}`;
+      const turn = { id: turnId, question: shown, steps: [], result: null, error: null };
+      if (current) patchThread(key, (t) => ({ ...t, turns: [...t.turns, turn] }));
+      else {
+        addThread({ key, connection, conversationId: null, turns: [turn] });
+        select(key);
+      }
+      enqueue({ key, connection, turnId, body, shown });
     },
-    [acquire, current, patchThread, patchTurn, release],
+    [addThread, connection, current, enqueue, patchThread, select],
   );
 
   const forget = useCallback(
@@ -157,20 +264,20 @@ export function Runs({ children }: { children: ReactNode }) {
     return () => void listeners.current.delete(listener);
   }, []);
 
-  const value = useMemo<RunsValue>(
-    () => ({
-      threads,
+  const value = useMemo<RunsValue>(() => {
+    const shown = Object.fromEntries(Object.entries(threads).filter(([, t]) => t.connection === connection));
+    return {
+      threads: shown,
       current,
       running: Object.values(pendingByThread).reduce((a, b) => a + b, 0),
       pending: (key) => pendingByThread[key] ?? 0,
-      select: setCurrent,
+      select,
       startNew,
       open,
       send,
       forget,
       onFinished,
-    }),
-    [threads, current, pendingByThread, startNew, open, send, forget, onFinished],
-  );
+    };
+  }, [threads, connection, current, pendingByThread, select, startNew, open, send, forget, onFinished]);
   return <RunsContext.Provider value={value}>{children}</RunsContext.Provider>;
 }

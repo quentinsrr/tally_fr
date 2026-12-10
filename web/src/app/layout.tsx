@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 import "./globals.css";
 import { Runs } from "@/components/Runs";
-import { Session } from "@/components/Session";
+import { PerDatabase, Session } from "@/components/Session";
 import { Sidebar } from "@/components/Sidebar";
 
 export const metadata: Metadata = {
@@ -16,8 +16,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full text-zinc-900">
         <Session>
           <Runs>
-            <Sidebar />
-            <main className="min-w-0 flex-1">{children}</main>
+            <PerDatabase>
+              <Sidebar />
+              <main className="min-w-0 flex-1">{children}</main>
+            </PerDatabase>
           </Runs>
         </Session>
       </body>

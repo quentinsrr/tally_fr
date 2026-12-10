@@ -24,11 +24,13 @@ from tally.api.auth import ActorMiddleware, CurrentUser, auth_routes
 from tally.api.connections import connection_routes
 from tally.api.eval_routes import eval_routes
 from tally.api.evaluation import load_results
+from tally.api.runs import Runs
 from tally.api.settings_routes import settings_routes
 from tally.config import Settings, get_settings
 from tally.logging_config import configure_logging, get_logger
 from tally.services import Services, build_services
 from tally.sql.expand import expand_views
+from tally.workspace.accounts import User
 from tally.workspace.history import SqliteStore
 from tally.workspace.registry import Workspace
 
@@ -50,6 +52,8 @@ class AskRequest(BaseModel):
     clarification: Clarification | None = None
     sql_only: bool = False
     """Write and check the SQL, do not run it (the user's « SQL seulement »)."""
+    thread: str = Field(default="", max_length=64)
+    """The browser's key for the conversation tab, given back by ``/api/runs`` after a reload."""
 
 
 class TitleIn(BaseModel):
@@ -196,40 +200,61 @@ def create_app(
         )
         return result.to_dict()
 
-    @app.post("/api/ask/stream")
-    async def ask_stream(body: AskRequest, svc: Svc) -> StreamingResponse:
-        _check_conversation(svc, body.conversation_id)
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[tuple[str, Any] | None] = asyncio.Queue()
-        clarification = body.clarification.model_dump() if body.clarification else None
+    runs = Runs()
+    app.state.runs = runs
 
-        def emit(event: str, data: dict[str, Any]) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, (event, data))
+    def owner(user: User | None) -> str:
+        return user.username if user is not None else ""
 
-        def work() -> None:
-            try:
-                svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification,
-                              emit=emit, sql_only=body.sql_only)  # fmt: skip
-            except Exception as exc:  # report, never hang the stream
-                log.exception("ask.failed")
-                loop.call_soon_threadsafe(queue.put_nowait, ("error", {"error": type(exc).__name__}))
-            finally:
-                loop.call_soon_threadsafe(queue.put_nowait, None)
-
-        # The thread runs in a copy of this request's context: the history store knows who is asking.
-        context = contextvars.copy_context()
-        threading.Thread(target=context.run, args=(work,), daemon=True).start()
+    def follow(run_id: str, first: dict[str, Any] | None, user: User | None) -> StreamingResponse:
+        run = runs.get(run_id, owner(user))
+        if run is None:
+            raise HTTPException(404, "question not found")
 
         async def events() -> AsyncIterator[str]:
-            while True:
-                item = await queue.get()
-                if item is None:
-                    break
+            if first is not None:
+                yield _sse("run", first)
+            async for item in runs.follow(run):
                 yield _sse(*item)
 
         return StreamingResponse(
             events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
+
+    @app.post("/api/ask/stream")
+    def ask_stream(body: AskRequest, svc: Svc, request: Request, user: CurrentUser) -> StreamingResponse:
+        """Start a question and stream it; it goes on if the page leaves (see ``/api/runs``)."""
+        _check_conversation(svc, body.conversation_id)
+        clarification = body.clarification.model_dump() if body.clarification else None
+        connection = request.query_params.get("connection") or request.headers.get("x-tally-connection") or ""
+        run = runs.start(owner=owner(user), connection=connection, thread=body.thread, question=body.question,
+                         conversation_id=body.conversation_id)  # fmt: skip
+
+        def work() -> None:
+            try:
+                svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification,
+                              emit=lambda event, data: runs.emit(run, event, data), sql_only=body.sql_only)  # fmt: skip
+            except Exception as exc:  # report, never hang the stream
+                log.exception("ask.failed")
+                runs.emit(run, "error", {"error": type(exc).__name__})
+            finally:
+                if not run.done:
+                    runs.emit(run, "error", {"error": "the question ended without a result"})
+
+        # The thread runs in a copy of this request's context: the history store knows who is asking.
+        context = contextvars.copy_context()
+        threading.Thread(target=context.run, args=(work,), daemon=True).start()
+        return follow(run.id, run.summary(), user)
+
+    @app.get("/api/runs")
+    def my_runs(user: CurrentUser) -> list[dict[str, Any]]:
+        """The asker's questions running or just finished, to put back on a reloaded page."""
+        return runs.mine(owner(user))
+
+    @app.get("/api/runs/{run_id}/stream")
+    def run_stream(run_id: str, user: CurrentUser) -> StreamingResponse:
+        """Replay a question's events from the start, then follow it to the end."""
+        return follow(run_id, None, user)
 
     @app.get("/api/conversations")
     def conversations(svc: Svc, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> list[dict[str, Any]]:
