@@ -154,6 +154,9 @@ class Settings(BaseSettings):
     """Layers of the model on the graphics card (Ollama's num_gpu): -1 = let Ollama decide (all that fit), 0 = CPU
     only, N = N layers (the rest on CPU), e.g. to leave graphics memory to another program. Which card Ollama uses
     (NVIDIA, or an integrated Intel/AMD one through Vulkan) is set on the Ollama service: see docs/deploiement.md."""
+    ollama_num_batch: int = 0
+    """Prompt tokens read per batch (Ollama's num_batch); 0 = Ollama's default (512). On an Intel integrated card
+    (Vulkan), 512 can make the model print garbage on some long prompts: 256 fixes it at the same speed."""
     ollama_keep_alive: str = "30m"
     """How long Ollama keeps the model loaded after a request (avoids reloading 9 GB between questions)."""
     ollama_timeout_seconds: float = 900.0

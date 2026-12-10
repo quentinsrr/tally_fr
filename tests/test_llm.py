@@ -398,6 +398,9 @@ def test_ollama_num_gpu_and_loaded_models(monkeypatch: pytest.MonkeyPatch) -> No
     assert "num_gpu" not in auto["options"]  # -1: Ollama decides
     cpu = OllamaModel(model="m", num_gpu=0).body(MESSAGES, max_tokens=10, temperature=0)
     assert cpu["options"]["num_gpu"] == 0
+    assert "num_batch" not in auto["options"]  # 0: Ollama's default
+    small = OllamaModel(model="m", num_batch=256).body(MESSAGES, max_tokens=10, temperature=0)
+    assert small["options"]["num_batch"] == 256
 
     ps = {"models": [{"name": "qwen2.5-coder:14b", "size": 10_000, "size_vram": 10_000, "context_length": 4096},
                      {"name": "small", "size": 1000, "size_vram": 250}]}  # fmt: skip

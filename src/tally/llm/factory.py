@@ -65,6 +65,7 @@ def build_chat_model(
             timeout_seconds=settings.ollama_timeout_seconds,
             think=settings.ollama_think,
             num_gpu=settings.ollama_num_gpu,
+            num_batch=settings.ollama_num_batch,
             hosts=[h.strip() for h in settings.ollama_hosts.split(",") if h.strip()],
         )
     if kind == "vllm":

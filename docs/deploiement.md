@@ -162,6 +162,11 @@ chaque modèle chargé la part tenue par la carte graphique (« 100 % carte grap
   sudo systemctl daemon-reload && sudo systemctl restart ollama
   ```
 
+  **Charabia ou réponse vide** (« empty answer from Ollama ») sur certaines questions : le calcul Vulkan de la puce
+  Intel déraille sur des prompts longs lus par lots de 512 jetons (vu sur la base démo, schéma complet d'environ 3 000
+  jetons ; Ollama a même planté une fois). Mettre « Taille des lots de lecture » à 256 dans Réglages
+  (`TALLY_OLLAMA_NUM_BATCH`) : réponse correcte, même vitesse.
+
   Mesuré sur un portable Intel i7-1185G7 (Iris Xe, 32 Go), `qwen2.5-coder:14b` : lecture du prompt 12,8 → 42 jetons/s,
   écriture inchangée (~4 jetons/s, limitée par la mémoire partagée). Les prompts de Tally étant longs, une question passe
   d'environ 3 minutes à environ 1 minute.

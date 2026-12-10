@@ -35,14 +35,33 @@ function liveSql(steps: Step[]): string {
   return sql ? String(sql.detail.sql ?? "") : "";
 }
 
+/** Model and server errors in words a user can act on; the raw message stays visible after it. */
+function friendlyError(error: string): string {
+  if (/empty answer|cut off|could not be parsed/i.test(error))
+    return `Le modèle a renvoyé une réponse inutilisable : relancer la question, ou la reformuler. (${error})`;
+  if (/not reachable|unavailable/i.test(error)) return `Le serveur du modèle ne répond pas : réessayer dans un instant. (${error})`;
+  if (/saturated/i.test(error)) return `Trop de questions en attente : réessayer dans quelques minutes. (${error})`;
+  return error;
+}
+
 type Props = {
   turn: Turn;
   onClarify: (option: { value: string; label: string }, clarificationId: string | null) => void;
   onSave: (question: string) => void;
+  onRetry: (question: string) => void;
   busy: boolean;
 };
 
-export function TurnView({ turn, onClarify, onSave, busy }: Props) {
+function RetryButton({ onClick, busy }: { onClick: () => void; busy: boolean }) {
+  return (
+    <button type="button" disabled={busy} onClick={onClick}
+      className="ml-3 rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[12.5px] font-medium text-zinc-700 hover:border-zinc-500 disabled:opacity-50">
+      ↻ Relancer
+    </button>
+  );
+}
+
+export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
   const r = turn.result;
   const [showTable, setShowTable] = useState(true);
   const running = !r && !turn.error;
@@ -68,7 +87,12 @@ export function TurnView({ turn, onClarify, onSave, busy }: Props) {
       <div className="ml-10 space-y-3">
         <StepTimeline steps={turn.steps} running={running} />
 
-        {turn.error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13.5px] text-red-800">{turn.error}</div>}
+        {turn.error && (
+          <div className="flex items-center rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13.5px] text-red-800">
+            <span className="flex-1">{turn.error}</span>
+            <RetryButton busy={busy} onClick={() => onRetry(turn.question)} />
+          </div>
+        )}
 
         {r?.status === "clarification" && r.clarification && (
           <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3">
@@ -109,8 +133,11 @@ export function TurnView({ turn, onClarify, onSave, busy }: Props) {
         )}
 
         {r?.status === "error" && (
-          <div className="rounded-lg border border-zinc-300 bg-white px-4 py-3 text-[13.5px] text-zinc-700">
-            <span className="font-semibold">Pas de réponse.</span> {r.error}
+          <div className="flex items-center rounded-lg border border-zinc-300 bg-white px-4 py-3 text-[13.5px] text-zinc-700">
+            <span className="flex-1">
+              <span className="font-semibold">Pas de réponse.</span> {friendlyError(r.error)}
+            </span>
+            <RetryButton busy={busy} onClick={() => onRetry(r.asked || turn.question)} />
           </div>
         )}
 

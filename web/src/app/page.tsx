@@ -85,6 +85,13 @@ function Chat() {
     [busy, conversationId, send, sqlOnly],
   );
 
+  const retry = useCallback(
+    (question: string) => {
+      if (!busy) void send({ question, conversation_id: conversationId, sql_only: sqlOnly }, question);
+    },
+    [busy, conversationId, send, sqlOnly],
+  );
+
   useEffect(() => {
     const q = params.get("q");
     if (q && !autoAsked.current) {
@@ -168,7 +175,7 @@ function Chat() {
             </div>
           )}
           {turns.map((turn) => (
-            <TurnView key={turn.id} turn={turn} onClarify={clarify} onSave={save} busy={busy} />
+            <TurnView key={turn.id} turn={turn} onClarify={clarify} onSave={save} onRetry={retry} busy={busy} />
           ))}
           <div ref={endRef} />
         </div>

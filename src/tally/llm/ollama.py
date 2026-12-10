@@ -95,6 +95,7 @@ class OllamaModel:
         timeout_seconds: Per request.
         think: Sent as ``think`` to reasoning models; None sends nothing.
         num_gpu: Layers on the graphics card (-1: Ollama decides, 0: CPU only).
+        num_batch: Prompt tokens processed per batch (0: Ollama's default, 512).
         hosts: Ollama instances to spread the calls over, one per graphics card (default: ``base_url``).
         transport: HTTP transport (tests).
 
@@ -112,6 +113,7 @@ class OllamaModel:
         timeout_seconds: float = 600.0,
         think: bool | None = None,
         num_gpu: int = -1,
+        num_batch: int = 0,
         hosts: Sequence[str] = (),
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -123,6 +125,7 @@ class OllamaModel:
         self.keep_alive = keep_alive
         self.think = think
         self.num_gpu = num_gpu
+        self.num_batch = num_batch
         self.hosts = [_base(h) for h in hosts] or [self.base_url]
         """Instances to spread the calls over, one per graphics card (default: ``base_url``)."""
         self._timeout = timeout_seconds
@@ -169,6 +172,8 @@ class OllamaModel:
             body["think"] = self.think
         if self.num_gpu >= 0:
             body["options"]["num_gpu"] = self.num_gpu
+        if self.num_batch > 0:
+            body["options"]["num_batch"] = self.num_batch
         return body
 
     def complete(self, messages: Sequence[Message], *, max_tokens: int, temperature: float = 0.0) -> Completion:

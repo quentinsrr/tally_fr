@@ -24,6 +24,7 @@ class EditableSettings(BaseModel):
     """Model that writes the answer ("" = the same as llm_model)."""
     ollama_num_ctx: int | None = Field(default=None, ge=2048, le=262_144)
     ollama_num_gpu: int | None = Field(default=None, ge=-1, le=999)
+    ollama_num_batch: int | None = Field(default=None, ge=0, le=4096)
     gpu_slots: int | None = Field(default=None, ge=0, le=64)
     gpu_max_waiting: int | None = Field(default=None, ge=1, le=1000)
     statement_timeout_ms: int | None = Field(default=None, ge=500, le=600_000)
