@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
+import httpx
 from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import ValidationError
 
@@ -24,6 +25,10 @@ def _workspace(request: Request) -> Workspace:
     if workspace is None:
         raise HTTPException(503, "the application database is not enabled")
     return workspace
+
+
+LOCAL_SERVERS = frozenset({"ollama", "vllm"})
+"""Providers running on the organisation's cards: model list and GPU queue in the settings screen."""
 
 
 def settings_routes() -> APIRouter:
@@ -46,10 +51,11 @@ def settings_routes() -> APIRouter:
         """{key: value}; null = back to the value of .env. Every agent is rebuilt on its next question."""
         workspace = _workspace(request)
         model = changes.get("llm_model")
-        if model and workspace.settings.llm_provider == "ollama":
+        if model and workspace.settings.llm_provider in LOCAL_SERVERS:
             installed = _models(workspace)
             if installed is not None and model not in installed:
-                raise HTTPException(422, f"model {model!r} is not installed in Ollama (ollama pull {model})")
+                where = "Ollama (ollama pull" if workspace.settings.llm_provider == "ollama" else "vLLM (--model"
+                raise HTTPException(422, f"model {model!r} is not served by {where} {model})")
         try:
             workspace.update_settings(changes, author=admin.username if admin else "")
         except (ValidationError, ValueError) as exc:
@@ -72,7 +78,7 @@ def _state(workspace: Workspace) -> dict[str, Any]:
         "provider": settings.llm_provider,
         "models": _models(workspace),
         "loaded": _loaded(workspace),
-        "queue": gpu_queue().state() if settings.llm_provider == "ollama" else None,
+        "queue": gpu_queue().state() if settings.llm_provider in LOCAL_SERVERS else None,
         "server": {
             "cookie_secure": settings.cookie_secure,
             "secret_key": "variable TALLY_SECRET_KEY" if settings.secret_key else "fichier instance/secret.key",
@@ -93,15 +99,33 @@ def _loaded(workspace: Workspace) -> list[dict[str, Any]] | None:
         return None
 
 
+def served_models(base_url: str, api_key: str | None) -> list[str]:
+    """Return the models a vLLM server serves (its ``/models`` list).
+
+    Args:
+        base_url: vLLM's OpenAI-compatible endpoint.
+        api_key: Its key, if any.
+
+    Returns:
+        The model names.
+    """
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    response = httpx.get(base_url.rstrip("/") + "/models", headers=headers, timeout=3.0)
+    response.raise_for_status()
+    return sorted(str(m["id"]) for m in response.json().get("data", []))
+
+
 def _models(workspace: Workspace) -> list[str] | None:
-    """Models installed in Ollama (None: another provider, or Ollama unreachable)."""
+    """Models installed in Ollama, or served by vLLM (None: another provider, or the server is unreachable)."""
     settings = workspace.settings
-    if settings.llm_provider != "ollama":
-        return None
     try:
-        return sorted(installed_models(settings.ollama_base_url, timeout=3.0))
+        if settings.llm_provider == "ollama":
+            return sorted(installed_models(settings.ollama_base_url, timeout=3.0))
+        if settings.llm_provider == "vllm":
+            return served_models(settings.vllm_base_url, settings.vllm_api_key)
     except Exception:
         return None
+    return None
 
 
 def _first_error(exc: Exception) -> str:

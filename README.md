@@ -2,7 +2,7 @@
 
 Tally répond à une question posée en français (« Chiffre d'affaires par région en mars ? ») en écrivant une requête SQL,
 en la contrôlant, en l'exécutant en **lecture seule** et en rédigeant une réponse dont chaque chiffre est vérifié
-contre le résultat. Il tourne avec un **modèle local** (Ollama, par défaut `qwen2.5-coder:14b`) : ni les questions ni
+contre le résultat. Il tourne avec un **modèle local** (Ollama sur un poste, vLLM sur un serveur NVIDIA ; par défaut `qwen2.5-coder:14b`) : ni les questions ni
 les données ne quittent le serveur.
 
 Bases prises en charge : **Oracle** (cible principale) et **PostgreSQL**. Interface web en français.

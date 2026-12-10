@@ -193,11 +193,55 @@ l'utilisateur voit sa place dans la frise (« En attente du modèle : 1 question
 - **Deux questions par carte** : `OLLAMA_NUM_PARALLEL=2` dans le service Ollama, **et** `TALLY_GPU_SLOTS=2`. Sinon,
   la file sérialise les appels avant même qu'ils n'atteignent Ollama. Vérifier avec `ollama ps` que tout tient en
   mémoire graphique : le contexte est alloué pour chaque séquence.
-- **vLLM** (serveur NVIDIA, beaucoup d'utilisateurs) : il regroupe lui-même les requêtes. Mettre `TALLY_GPU_SLOTS=0` et
-  passer par le provider `openai_compatible`.
+- **vLLM** (serveur NVIDIA, beaucoup d'utilisateurs) : voir § 9.
 - **Suivi** : l'écran Réglages montre la file (en attente, occupation de chaque instance, attente et durée médianes)
   et compte les refus, les attentes dépassées et les erreurs « mémoire GPU ». Le nombre de créneaux et la taille de
   la file s'y règlent aussi, sans redémarrer.
+
+## 9. vLLM (serveur NVIDIA, plusieurs utilisateurs)
+
+Ollama traite les questions une par une sur chaque carte. vLLM, lui, en traite des dizaines ensemble sur la même carte
+(*continuous batching*), et répartit les requêtes entre plusieurs cartes derrière **une seule adresse**. C'est le bon
+choix dès que plusieurs personnes interrogent Tally en même temps. Il faut une carte NVIDIA : vLLM ne tourne pas
+utilement sur une puce graphique intégrée, où Ollama reste la solution.
+
+**Lancer vLLM** (Docker, avec le NVIDIA Container Toolkit), ici sur 2 cartes :
+
+```bash
+docker run -d --name vllm --restart unless-stopped --gpus all --ipc=host \
+  -p 127.0.0.1:8001:8000 -v /srv/vllm/cache:/root/.cache/huggingface \
+  vllm/vllm-openai:v0.35.0 \
+  --model Qwen/Qwen2.5-Coder-14B-Instruct-AWQ \
+  --data-parallel-size 2 --max-model-len 16384 \
+  --enable-prefix-caching --api-key "$(cat /srv/vllm/key)"
+```
+
+- `--data-parallel-size N` : une copie du modèle par carte, vLLM répartit les requêtes. Pour un modèle trop gros pour
+  une carte, `--tensor-parallel-size 2` le coupe sur deux cartes (les deux options se combinent).
+- `--max-model-len 16384` : la taille de contexte, l'équivalent de `TALLY_OLLAMA_NUM_CTX`.
+- `--enable-prefix-caching` : le début des prompts de Tally (consignes, schéma) est lu une fois puis réutilisé.
+- L'adresse reste locale (`127.0.0.1:8001`, le port 8000 est celui de Tally). Si vLLM tourne sur une autre machine, la
+  clé `--api-key` est obligatoire et le flux doit rester sur le réseau interne.
+- Modèle : la version AWQ (4 bits) du 14b tient sur une carte de 16 Go ; sur 40 Go ou plus, la version complète
+  `Qwen/Qwen2.5-Coder-14B-Instruct` est un peu plus précise. Relancer l'évaluation après tout changement.
+
+**Profil `.env` de Tally** :
+
+```ini
+TALLY_LLM_PROVIDER=vllm
+TALLY_VLLM_BASE_URL=http://127.0.0.1:8001/v1
+TALLY_VLLM_API_KEY=...            # la clé donnée à vLLM
+TALLY_LLM_MODEL=Qwen/Qwen2.5-Coder-14B-Instruct-AWQ
+TALLY_GPU_SLOTS=0                 # vLLM gère la charge ; ou un plafond, ex. 32
+```
+
+Les appels passent toujours par la file d'attente du § 8 : ils y sont mesurés, et `TALLY_GPU_SLOTS` peut plafonner le
+nombre de questions envoyées à la fois (par exemple 32) pour qu'un afflux reste en file côté Tally, avec la position
+affichée, plutôt que de ralentir tout le monde. Comme avec Ollama, rien ne sort du serveur : vLLM est traité comme un
+modèle local (pas de compteur d'appels ni de cache de réponses). L'écran Réglages liste les modèles servis par vLLM.
+
+**Contrôle** : `curl -H "Authorization: Bearer $(cat /srv/vllm/key)" http://127.0.0.1:8001/v1/models`, puis
+`./tally.sh question "Combien de clients ?"`.
 
 ## Liste de contrôle
 

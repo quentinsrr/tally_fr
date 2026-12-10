@@ -20,9 +20,10 @@ from tally.llm.base import (
     Message,
     RetryableLLMError,
 )
+from tally.llm.gpu_queue import gpu_queue
 from tally.llm.guards import ensure_free_models, ensure_served_free
 
-Kind = Literal["openrouter", "qwen", "openai", "openai_compatible", "gateway"]
+Kind = Literal["openrouter", "qwen", "openai", "openai_compatible", "gateway", "vllm"]
 
 OPENROUTER_HEADERS = {
     "HTTP-Referer": "https://github.com/gelevanog/text-to-sql-agent",
@@ -35,7 +36,7 @@ class OpenAICompatibleModel:
     """A model behind an OpenAI-compatible ``/chat/completions`` endpoint.
 
     Args:
-        kind: Provider (``openrouter``, ``qwen``, ``openai``, ``openai_compatible``, ``gateway``).
+        kind: Provider (``openrouter``, ``qwen``, ``openai``, ``openai_compatible``, ``gateway``, ``vllm``).
         base_url: Endpoint.
         model: Model identifier.
         api_key: Key of the provider.
@@ -92,8 +93,12 @@ class OpenAICompatibleModel:
 
     @property
     def is_local(self) -> bool:
-        """Always False: requests leave the machine."""
-        return False
+        """True for vLLM (a server of the organisation), False for the others: requests leave the machine."""
+        return self.kind == "vllm"
+
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            return client.post(self._url, json=body, headers=self._headers)
 
     def body(self, messages: Sequence[Message], *, max_tokens: int, temperature: float) -> dict[str, Any]:
         """Build the request body.
@@ -146,8 +151,11 @@ class OpenAICompatibleModel:
         """
         body = self.body(messages, max_tokens=max_tokens, temperature=temperature)
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                response = client.post(self._url, json=body, headers=self._headers)
+            if self.kind == "vllm":  # on the organisation's cards: same queue as Ollama (tally.llm.gpu_queue)
+                with gpu_queue().slot(self.model, [self._url.removesuffix("/chat/completions")]):
+                    response = self._post(body)
+            else:
+                response = self._post(body)
         except httpx.ConnectError as exc:
             raise LLMUnavailableError(f"cannot reach {self._url}: {exc}") from exc
         except httpx.TimeoutException as exc:

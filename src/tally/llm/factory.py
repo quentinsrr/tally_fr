@@ -67,6 +67,20 @@ def build_chat_model(
             num_gpu=settings.ollama_num_gpu,
             hosts=[h.strip() for h in settings.ollama_hosts.split(",") if h.strip()],
         )
+    if kind == "vllm":
+        gpu_queue().configure(
+            slots=settings.gpu_slots,
+            max_waiting=settings.gpu_max_waiting,
+            max_wait_seconds=settings.gpu_max_wait_seconds,
+        )
+        return OpenAICompatibleModel(
+            kind="vllm",
+            base_url=settings.vllm_base_url,
+            model=name,
+            api_key=settings.vllm_api_key,
+            require_free=False,
+            timeout_seconds=settings.vllm_timeout_seconds,
+        )
     base_url = {
         "openrouter": settings.openrouter_base_url,
         "qwen": settings.qwen_base_url,

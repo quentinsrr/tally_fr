@@ -183,8 +183,8 @@ export default function SettingsPage() {
               )}
             </div>
           )}
-          {state.provider === "ollama" && state.models === null && (
-            <p className="text-[12px] text-amber-800">Ollama ne répond pas : la liste des modèles installés n’est pas disponible.</p>
+          {(state.provider === "ollama" || state.provider === "vllm") && state.models === null && (
+            <p className="text-[12px] text-amber-800">{state.provider === "vllm" ? "vLLM" : "Ollama"} ne répond pas : la liste des modèles n’est pas disponible.</p>
           )}
           <div className="flex justify-end">
             <button type="button" disabled={busy || changed.length === 0} onClick={save}

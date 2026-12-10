@@ -408,3 +408,26 @@ def test_ollama_num_gpu_and_loaded_models(monkeypatch: pytest.MonkeyPatch) -> No
         ("qwen2.5-coder:14b", 100),
         ("small", 25),
     ]
+
+
+def test_vllm_is_local_needs_no_key_and_takes_a_gpu_slot() -> None:
+    from tally.llm.factory import build_chat_model
+    from tally.llm.gpu_queue import gpu_queue
+    from tally.llm.openai_compat import OpenAICompatibleModel
+
+    reply = {"model": "Qwen/x", "choices": [{"message": {"content": "SELECT 1"}, "finish_reason": "stop"}]}
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json=reply)
+
+    model = OpenAICompatibleModel(
+        kind="vllm", base_url="http://gpu-server:8001/v1", model="Qwen/x", transport=httpx.MockTransport(handler)
+    )
+    before = gpu_queue().state()["counts"].get("ok", 0)
+    assert model.is_local and model.complete([{"role": "user", "content": "q"}], max_tokens=10).text == "SELECT 1"
+    assert seen == ["http://gpu-server:8001/v1/chat/completions"]
+    assert gpu_queue().state()["counts"]["ok"] == before + 1
+    built = build_chat_model(Settings(llm_provider="vllm"))
+    assert isinstance(built, OpenAICompatibleModel) and built.label == "vllm/Qwen/Qwen2.5-Coder-14B-Instruct-AWQ"

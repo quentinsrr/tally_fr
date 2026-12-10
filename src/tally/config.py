@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-LLMProviderKind = Literal["fake", "ollama", "openrouter", "qwen", "openai", "openai_compatible", "gateway"]
+LLMProviderKind = Literal["fake", "ollama", "vllm", "openrouter", "qwen", "openai", "openai_compatible", "gateway"]
 ClarifyPolicy = Literal["ask", "assume"]
 RetrievalMode = Literal["retrieval", "full"]
 DbDialect = Literal["postgres", "oracle"]
@@ -29,6 +29,7 @@ DEFAULT_QWEN_MODEL = "qwen3-coder-next"
 DEFAULT_MODELS: dict[str, str] = {
     "fake": "fake-demo",
     "ollama": "qwen2.5-coder:14b",
+    "vllm": "Qwen/Qwen2.5-Coder-14B-Instruct-AWQ",
     "openrouter": DEFAULT_FREE_MODEL,
     "qwen": DEFAULT_QWEN_MODEL,
     "openai": "gpt-5-mini",
@@ -166,6 +167,13 @@ class Settings(BaseSettings):
     """Questions waiting for the model beyond which a new one is refused with a clear message."""
     gpu_max_wait_seconds: float = 900.0
     """Wait for a slot beyond which a question gives up."""
+    # ---- local models (vLLM, OpenAI-compatible API, NVIDIA servers)
+    vllm_base_url: str = "http://127.0.0.1:8001/v1"
+    """vLLM's OpenAI-compatible endpoint (port 8001: 8000 is Tally's API). Several cards: one vLLM with
+    --data-parallel-size, which spreads the requests itself (docs/deploiement.md)."""
+    vllm_api_key: str | None = None
+    """The --api-key given to vLLM, if any."""
+    vllm_timeout_seconds: float = 300.0
     ollama_think: bool | None = None
     """Sent as `think` to reasoning models (qwen3, deepseek-r1); unset = not sent (models without thinking)."""
     openrouter_api_key: str | None = Field(default=None, validation_alias=AliasChoices("OPENROUTER_API_KEY"))
