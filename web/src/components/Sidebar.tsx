@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api, type Health } from "@/lib/api";
 import { cn, setReporting, shortModel } from "@/lib/format";
 import { AskIcon, AuditIcon, EvalIcon, LogoMark, SchemaIcon, ShieldIcon } from "./icons";
+import { useRuns } from "./Runs";
 import { useSession } from "./Session";
 
 const NAV = [
@@ -23,6 +24,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const { me, connections, connection, chooseConnection, logout } = useSession();
   const isAdmin = me.role === "admin";
+  const { running } = useRuns();
   const [health, setHealth] = useState<Health | null>(null);
   useEffect(() => {
     api.health().then(
@@ -56,6 +58,10 @@ export function Sidebar() {
           >
             <Icon width={17} height={17} />
             {label}
+            {href === "/" && running > 0 && (
+              <span title="Questions en cours : elles continuent pendant que vous naviguez"
+                className="ml-auto rounded-full bg-tally px-1.5 text-[11px] font-semibold text-white">{running}</span>
+            )}
           </Link>
         ))}
       </nav>
