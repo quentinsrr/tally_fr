@@ -154,6 +154,8 @@ def test_evaluation_results_endpoint(client: TestClient) -> None:
 def test_a_question_can_be_followed_again_after_the_page_left(client: TestClient) -> None:
     first = sse_events(client.post("/api/ask/stream", json={"question": HERO, "thread": "tab-7"}).text)
     assert first[0][0] == "run" and first[0][1]["thread"] == "tab-7"
+    # The conversation exists from the start (a question asked again after a restart continues it).
+    assert first[0][1]["conversation_id"] and first[-1][1]["conversation_id"] == first[0][1]["conversation_id"]
     run_id = first[0][1]["id"]
     listed = [r for r in client.get("/api/runs").json() if r["id"] == run_id]
     assert listed and listed[0]["done"] is True and listed[0]["question"] == HERO

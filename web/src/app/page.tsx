@@ -109,7 +109,9 @@ function Chat() {
   };
 
   // Conversations started here whose first question has not come back yet: not in the history yet.
-  const fresh = Object.values(runs.threads).filter((t) => !t.conversationId && t.turns.length > 0);
+  const fresh = Object.values(runs.threads).filter(
+    (t) => t.turns.length > 0 && !history.some((c) => c.id === t.conversationId),
+  );
   const pendingOf = (id: string) => {
     const t = Object.values(runs.threads).find((x) => x.conversationId === id);
     return t ? runs.pending(t.key) : 0;

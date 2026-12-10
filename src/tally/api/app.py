@@ -225,6 +225,8 @@ def create_app(
 
     def launch(svc: Services, body: AskRequest, *, asker: str, connection: str, run_id: str | None = None) -> Run:
         """Start a question in its own thread; its events go to the runs registry."""
+        if body.conversation_id is None:  # created now: a question asked again after a restart continues it
+            body = body.model_copy(update={"conversation_id": svc.store.new_conversation(body.question[:200])})
         clarification = body.clarification.model_dump() if body.clarification else None
         run = runs.start(owner=asker, connection=connection, thread=body.thread, question=body.question,
                          conversation_id=body.conversation_id, request=body.model_dump(), run_id=run_id)  # fmt: skip

@@ -143,7 +143,12 @@ export function Runs({ children }: { children: ReactNode }) {
         saveWaiting();
         try {
           const body = { ...item.body, conversation_id: conversationIds.current[key] ?? null, thread: key };
-          finish(key, id, await askStream(body, onStep(key, id), item.connection));
+          // The server names the conversation at once: the tab joins it in the history while the question runs.
+          const started = (run: { conversation_id: string | null }) => {
+            conversationIds.current[key] = run.conversation_id;
+            patchThread(key, (t) => ({ ...t, conversationId: run.conversation_id }));
+          };
+          finish(key, id, await askStream(body, onStep(key, id), item.connection, started));
         } catch (error) {
           fail(key, id, error);
         } finally {
@@ -152,7 +157,7 @@ export function Runs({ children }: { children: ReactNode }) {
       });
       if (queued) patchTurn(key, id, (turn) => ({ ...turn, steps: [waitStep("En attente de la question précédente de cette conversation"), ...turn.steps] }));
     },
-    [acquire, chain, fail, finish, onStep, patchTurn, release],
+    [acquire, chain, fail, finish, onStep, patchThread, patchTurn, release],
   );
 
   // Once per page: put back the questions the server is still answering, then those that waited here.

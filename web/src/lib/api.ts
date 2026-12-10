@@ -420,7 +420,7 @@ export type LiveRun = { id: string; connection: string; thread: string; question
   done: boolean; started: number };
 
 /** Read a server-sent event stream to its result, calling back for each step. */
-async function readStream(res: Response, onStep: (step: Step) => void): Promise<AgentResult> {
+async function readStream(res: Response, onStep: (step: Step) => void, onRun?: (run: LiveRun) => void): Promise<AgentResult> {
   if (!res.ok) throw await failure(res);
   if (!res.body) throw new Error("réponse vide");
   const reader = res.body.getReader();
@@ -440,6 +440,7 @@ async function readStream(res: Response, onStep: (step: Step) => void): Promise<
       if (event && data) {
         const payload: unknown = JSON.parse(data);
         if (event === "step") onStep(payload as Step);
+        else if (event === "run") onRun?.(payload as LiveRun);
         else if (event === "done") done = payload as AgentResult;
         else if (event === "error") throw new Error((payload as { error: string }).error);
       }
@@ -451,14 +452,19 @@ async function readStream(res: Response, onStep: (step: Step) => void): Promise<
 }
 
 /** POST /api/ask/stream on the given database (the chosen one by default) and follow it to its result. */
-export async function askStream(body: AskBody, onStep: (step: Step) => void, connection?: string): Promise<AgentResult> {
+export async function askStream(
+  body: AskBody,
+  onStep: (step: Step) => void,
+  connection?: string,
+  onRun?: (run: LiveRun) => void,
+): Promise<AgentResult> {
   const res = await fetch(`${API_URL}/api/ask/stream`, {
     method: "POST",
     credentials: "include",
     headers: headers(connection ? { "X-Tally-Connection": connection } : undefined),
     body: JSON.stringify(body),
   });
-  return readStream(res, onStep);
+  return readStream(res, onStep, onRun);
 }
 
 /** Follow a question already running on the server (after a reload): its steps so far, then the rest. */
