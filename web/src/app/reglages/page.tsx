@@ -29,6 +29,7 @@ const SECTIONS: { title: string; fields: FieldDef[] }[] = [
       { key: "max_rows", label: "Lignes renvoyées au plus", help: "Ajouté à chaque requête (FETCH FIRST / LIMIT).", kind: "number", unit: "lignes" },
       { key: "statement_timeout_ms", label: "Durée maximale d’une requête", help: "Au-delà, la base l’interrompt.", kind: "number", unit: "ms" },
       { key: "max_corrections", label: "Corrections automatiques", help: "Nouvelles tentatives quand le SQL est refusé ou échoue.", kind: "number" },
+      { key: "history_turns", label: "Mémoire de la conversation", help: "Échanges précédents que le modèle relit avec chaque question. Plus il y en a, plus il suit une longue conversation, mais plus la question est longue à lire (plus lent sur une petite carte graphique).", kind: "number", unit: "échanges" },
       { key: "clarify_policy", label: "Question ambiguë", help: "Demander une précision à l’utilisateur, ou choisir le sens par défaut et le signaler.", kind: "choice",
         choices: [["ask", "demander une précision"], ["assume", "choisir et le signaler"]] },
     ],

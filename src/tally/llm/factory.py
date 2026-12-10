@@ -50,7 +50,7 @@ def build_chat_model(
     if kind == "gateway":
         ensure_paid_allowed(kind, name, allowed=settings.allow_paid_models)
     if kind == "fake":
-        return FakeModel(playbook() if playbook else {})
+        return FakeModel(playbook() if playbook else {}, delay_seconds=settings.fake_delay_seconds)
     if kind == "ollama":
         gpu_queue().configure(
             slots=settings.gpu_slots,

@@ -23,6 +23,10 @@ data/external/
 # Frontend
 node_modules/
 web/.next/
+web/.next-e2e/
+web/.e2e/
+web/test-results/
+web/playwright-report/
 web/out/
 web/next-env.d.ts
 *.tsbuildinfo

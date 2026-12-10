@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -59,8 +60,10 @@ class FakeModel:
         playbook: Replies by question key (see :func:`playbook_key`).
     """
 
-    def __init__(self, playbook: Mapping[str, Mapping[str, Any]]) -> None:
+    def __init__(self, playbook: Mapping[str, Mapping[str, Any]], *, delay_seconds: float = 0.0) -> None:
         self.playbook = dict(playbook)
+        self.delay_seconds = delay_seconds
+        """Wait before each reply, to play a slow model (browser tests of questions in progress)."""
         self.calls = 0
 
     @property
@@ -85,6 +88,8 @@ class FakeModel:
             The reply.
         """
         self.calls += 1
+        if self.delay_seconds > 0:
+            time.sleep(self.delay_seconds)
         if messages and messages[0]["content"] == ANSWER_SYSTEM:
             return Completion(text=self._answer(messages), model="fake/demo")
         prompt = next(m["content"] for m in messages if m["role"] == "user")

@@ -112,7 +112,10 @@ class Settings(BaseSettings):
     semantic_layer_file: Path = Path("configs/semantic_layer.yaml")
     retrieval_top_tables: int = 6
     retrieval_top_metrics: int = 3
-    history_turns: int = 3
+    fake_delay_seconds: float = Field(default=0.0, ge=0, le=60)
+    """Offline demo model only: wait this long before each reply, to play a slow model (browser tests)."""
+    history_turns: int = 5
+    """Earlier exchanges of the conversation the model sees with a question (each one lengthens the prompt)."""
     answer_retries: int = 1
     """Re-asks for an answer whose numbers are not all in the result, before falling back to a template answer."""
     today: dt.date | None = None

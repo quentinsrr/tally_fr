@@ -91,6 +91,22 @@ jobs:
           uv run tally validate "SELECT region_code, SUM(net_revenue_usd) FROM order_revenue GROUP BY 1"
           uv run tally eval run --name offline --provider fake
 
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Browser tests (questions in progress, reload, database switch)
+        working-directory: web
+        env:
+          TALLY_PYTHON: ../.venv/bin/python
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm run e2e
+
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v7

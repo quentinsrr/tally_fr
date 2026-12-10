@@ -24,6 +24,18 @@ def _workspace(request: Request, connection_id: str) -> Workspace:
     return workspace
 
 
+NO_EXECUTE = (
+    "running queries is turned off for this database (Bases de données, « Exécuter les requêtes »): an evaluation "
+    "runs the expected SQL and the model's SQL to compare their results"
+)
+
+
+def _executes(workspace: Workspace, connection_id: str) -> bool:
+    """Whether the database allows running queries: without it an evaluation can compare nothing."""
+    connection = workspace.appdb.get(connection_id)
+    return connection is not None and "allow_execute" in connection.data_access
+
+
 def _problem(exc: Exception) -> HTTPException:
     if isinstance(exc, ValidationError):
         error = exc.errors()[0]
@@ -76,6 +88,8 @@ def eval_routes() -> APIRouter:
     ) -> dict[str, Any]:  # fmt: skip
         """Run an expected SQL (read-only, as the connection's account) and show what it returns."""
         workspace = _workspace(request, connection_id)
+        if not _executes(workspace, connection_id):
+            return {"ok": False, "error": NO_EXECUTE}
         try:
             services = workspace.services(connection_id)
             gold = gold_cache(services)
@@ -91,6 +105,8 @@ def eval_routes() -> APIRouter:
     @router.post("/runs", status_code=201)
     def start(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
         workspace = _workspace(request, connection_id)
+        if not _executes(workspace, connection_id):
+            raise HTTPException(409, NO_EXECUTE)
         try:
             run_id = workspace.evaluations.start(
                 connection_id, lambda: eval_services(workspace, connection_id), author=admin.username if admin else ""

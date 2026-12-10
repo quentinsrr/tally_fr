@@ -24,14 +24,14 @@ from tally.api.auth import ActorMiddleware, CurrentUser, auth_routes
 from tally.api.connections import connection_routes
 from tally.api.eval_routes import eval_routes
 from tally.api.evaluation import load_results
-from tally.api.runs import Runs
+from tally.api.runs import Run, Runs
 from tally.api.settings_routes import settings_routes
 from tally.config import Settings, get_settings
 from tally.logging_config import configure_logging, get_logger
 from tally.services import Services, build_services
 from tally.sql.expand import expand_views
 from tally.workspace.accounts import User
-from tally.workspace.history import SqliteStore
+from tally.workspace.history import SYSTEM, Actor, SqliteStore, acting_as
 from tally.workspace.registry import Workspace
 
 log = get_logger(__name__)
@@ -148,6 +148,8 @@ def create_app(
             if app.state.workspace.default_id() is None:
                 # No connection in the application database yet: the database of .env, as before.
                 app.state.services = await asyncio.to_thread(build_services, settings, tag="api")
+        if app.state.workspace is not None:
+            resume(app.state.workspace)
         yield
         if app.state.services is not None:
             app.state.services.close()
@@ -221,14 +223,11 @@ def create_app(
             events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
 
-    @app.post("/api/ask/stream")
-    def ask_stream(body: AskRequest, svc: Svc, request: Request, user: CurrentUser) -> StreamingResponse:
-        """Start a question and stream it; it goes on if the page leaves (see ``/api/runs``)."""
-        _check_conversation(svc, body.conversation_id)
+    def launch(svc: Services, body: AskRequest, *, asker: str, connection: str, run_id: str | None = None) -> Run:
+        """Start a question in its own thread; its events go to the runs registry."""
         clarification = body.clarification.model_dump() if body.clarification else None
-        connection = request.query_params.get("connection") or request.headers.get("x-tally-connection") or ""
-        run = runs.start(owner=owner(user), connection=connection, thread=body.thread, question=body.question,
-                         conversation_id=body.conversation_id)  # fmt: skip
+        run = runs.start(owner=asker, connection=connection, thread=body.thread, question=body.question,
+                         conversation_id=body.conversation_id, request=body.model_dump(), run_id=run_id)  # fmt: skip
 
         def work() -> None:
             try:
@@ -241,9 +240,35 @@ def create_app(
                 if not run.done:
                     runs.emit(run, "error", {"error": "the question ended without a result"})
 
-        # The thread runs in a copy of this request's context: the history store knows who is asking.
+        # The thread runs in a copy of the current context: the history store knows who is asking.
         context = contextvars.copy_context()
         threading.Thread(target=context.run, args=(work,), daemon=True).start()
+        return run
+
+    def resume(workspace: Workspace) -> None:
+        """Ask again the questions a stopped server left unfinished, on behalf of their askers."""
+        runs.attach(workspace.appdb)
+        users = {u.username: u for u in workspace.accounts.users()}
+        for left in runs.leftovers():
+            user = users.get(left["owner"])
+            try:
+                if left["owner"] and (user is None or not user.active or not user.can_use(left["connection"])):
+                    raise PermissionError(f"{left['owner']} may no longer ask {left['connection']}")
+                svc = workspace.services(left["connection"])
+                body = AskRequest.model_validate(left["request"])
+                with acting_as(Actor(user.username, user.is_admin) if user else SYSTEM):
+                    launch(svc, body, asker=left["owner"], connection=left["connection"], run_id=left["id"])
+                log.info("ask.resumed", run=left["id"], connection=left["connection"])
+            except Exception as exc:
+                log.warning("ask.not_resumed", run=left["id"], error=str(exc)[:300])
+                runs.drop(left["id"])
+
+    @app.post("/api/ask/stream")
+    def ask_stream(body: AskRequest, svc: Svc, request: Request, user: CurrentUser) -> StreamingResponse:
+        """Start a question and stream it; it goes on if the page leaves (see ``/api/runs``)."""
+        _check_conversation(svc, body.conversation_id)
+        connection = request.query_params.get("connection") or request.headers.get("x-tally-connection") or ""
+        run = launch(svc, body, asker=owner(user), connection=connection)
         return follow(run.id, run.summary(), user)
 
     @app.get("/api/runs")

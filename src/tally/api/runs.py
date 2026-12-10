@@ -5,21 +5,40 @@ recorded here: the page that asked streams them live, and a page opened later (r
 back) lists the asker's questions still running and replays then follows them. A finished question stays a few
 minutes, long enough for a page reloaded meanwhile to show its answer; after that it is in the history.
 
-Memory only, one process: a restart of the server loses the list (the questions it was running are lost too).
+The list lives in memory (one process). With the application database, each question is also written down until it
+ends (table ``pending_questions``): a server stopped mid-question finds it at the next start and asks it again, under
+the same id, so a page that reattaches gets the answer.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from tally.workspace.appdb import AppDatabase
 
 KEEP_FINISHED_SECONDS = 600
 """How long a finished question stays listed."""
+
+JOURNAL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pending_questions (
+    id              TEXT PRIMARY KEY,
+    owner           TEXT NOT NULL,
+    connection      TEXT NOT NULL,
+    thread          TEXT NOT NULL,
+    question        TEXT NOT NULL,
+    conversation_id TEXT,
+    request         TEXT NOT NULL,
+    started         REAL NOT NULL
+);
+"""
 
 
 @dataclass
@@ -52,14 +71,41 @@ class Run:
 
 
 class Runs:
-    """The questions in progress of the process, shared between threads."""
+    """The questions in progress of the process, shared between threads.
 
-    def __init__(self) -> None:
+    Args:
+        journal: The application database, to keep the questions across a restart (None: memory only).
+    """
+
+    def __init__(self, journal: AppDatabase | None = None) -> None:
         self._runs: dict[str, Run] = {}
         self._lock = threading.Lock()
+        self._journal: AppDatabase | None = None
+        if journal is not None:
+            self.attach(journal)
 
-    def start(self, *, owner: str, connection: str, thread: str, question: str, conversation_id: str | None) -> Run:
-        """Record a new question.
+    def attach(self, journal: AppDatabase) -> None:
+        """Write the questions down in the application database from now on.
+
+        Args:
+            journal: The application database.
+        """
+        with journal.connect() as conn:
+            conn.executescript(JOURNAL_SCHEMA)
+        self._journal = journal
+
+    def start(
+        self,
+        *,
+        owner: str,
+        connection: str,
+        thread: str,
+        question: str,
+        conversation_id: str | None,
+        request: dict[str, Any] | None = None,
+        run_id: str | None = None,
+    ) -> Run:
+        """Record a new question (and write it down until it ends).
 
         Args:
             owner: Who asks (empty when accounts are off).
@@ -67,15 +113,42 @@ class Runs:
             thread: The browser's key for the conversation tab.
             question: The question shown.
             conversation_id: The conversation it continues, if any.
+            request: The request as sent, to ask it again after a restart.
+            run_id: The id to keep (a question asked again after a restart), a new one by default.
 
         Returns:
             The run.
         """
-        run = Run(secrets.token_hex(8), owner, connection, thread, question, conversation_id)
+        run = Run(run_id or secrets.token_hex(8), owner, connection, thread, question, conversation_id)
         with self._lock:
             self._prune()
             self._runs[run.id] = run
+        if self._journal is not None:
+            with self._journal.connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO pending_questions VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (run.id, owner, connection, thread, question, conversation_id, json.dumps(request or {}),
+                     run.started),
+                )  # fmt: skip
         return run
+
+    def leftovers(self) -> list[dict[str, Any]]:
+        """Questions written down by an earlier server and never finished, oldest first.
+
+        Returns:
+            Their records (``request`` decoded).
+        """
+        if self._journal is None:
+            return []
+        with self._journal.connect() as conn:
+            rows = conn.execute("SELECT * FROM pending_questions ORDER BY started").fetchall()
+        return [{**dict(r), "request": json.loads(r["request"])} for r in rows]
+
+    def drop(self, run_id: str) -> None:
+        """Forget a written-down question (it ended, or cannot be asked again)."""
+        if self._journal is not None:
+            with self._journal.connect() as conn:
+                conn.execute("DELETE FROM pending_questions WHERE id = ?", (run_id,))
 
     def emit(self, run: Run, event: str, data: Any) -> None:
         """Record an event of a run (``done`` and ``error`` end it).
@@ -87,8 +160,11 @@ class Runs:
         """
         with self._lock:
             run.events.append((event, data))
-            if event in ("done", "error"):
+            ended = event in ("done", "error")
+            if ended:
                 run.done, run.finished = True, time.time()
+        if ended:
+            self.drop(run.id)
 
     def mine(self, owner: str) -> list[dict[str, Any]]:
         """Return the asker's questions, oldest first.

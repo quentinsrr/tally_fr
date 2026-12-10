@@ -77,7 +77,7 @@ class AgentConfig:
     max_corrections: int = 2
     retrieval_mode: str = "retrieval"
     semantic_layer: bool = True
-    history_turns: int = 3
+    history_turns: int = 5
     answer_retries: int = 1
     max_plan_cost: float = 50_000_000.0
     max_plan_rows: float = 5_000_000.0
@@ -421,7 +421,7 @@ class Agent:
                 row_count=t.row_count,
                 answer=t.answer if cfg.send_rows_to_model else "",
             )
-            for t in state["answered"][-cfg.history_turns :]
+            for t in (state["answered"][-cfg.history_turns :] if cfg.history_turns > 0 else [])
         ]
         messages: list[Message] = [
             {"role": "system", "content": generate_system(self.validator.dialect)},

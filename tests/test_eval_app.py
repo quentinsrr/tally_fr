@@ -110,3 +110,15 @@ def test_a_run_left_running_is_marked_interrupted(tmp_path: Path) -> None:
     with TestClient(create_app(settings=settings)):  # server start
         pass
     assert Workspace(settings).evaluations.runs("b")[0]["status"] == "interrupted"
+
+
+@pytest.mark.db
+def test_no_evaluation_on_a_database_that_may_not_run_queries(client: TestClient) -> None:
+    base = "/api/connections/lumora/eval"
+    client.put(f"{base}/items", json={"items": ITEMS})
+    form = {**_pg_form(), "data_access": ["allow_explain"]}
+    assert client.put("/api/connections/lumora", json=form).status_code == 200
+    started = client.post(f"{base}/runs")
+    assert started.status_code == 409 and "Exécuter les requêtes" in started.json()["detail"]
+    checked = client.post(f"{base}/check", json={"gold_sql": "SELECT count(*) FROM products"}).json()
+    assert checked["ok"] is False and "Exécuter les requêtes" in checked["error"]

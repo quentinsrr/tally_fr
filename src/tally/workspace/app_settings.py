@@ -30,6 +30,7 @@ class EditableSettings(BaseModel):
     statement_timeout_ms: int | None = Field(default=None, ge=500, le=600_000)
     max_rows: int | None = Field(default=None, ge=1, le=100_000)
     max_corrections: int | None = Field(default=None, ge=0, le=5)
+    history_turns: int | None = Field(default=None, ge=0, le=20)
     clarify_policy: ClarifyPolicy | None = None
     session_hours: int | None = Field(default=None, ge=1, le=24 * 30)
 

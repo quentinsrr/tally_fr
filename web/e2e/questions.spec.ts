@@ -1,0 +1,63 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/** Questions keep going while the user browses: other pages, reload, other database, several at once. */
+
+const HERO = "What was net revenue by region last calendar quarter vs the one before?";
+// Under an answer: "N lignes" (HERO: 5 regions).
+
+async function login(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Identifiant").fill("e2e");
+  await page.getByLabel("Mot de passe").fill("mot-de-passe-des-tests");
+  await page.getByRole("button", { name: "Se connecter" }).click();
+  await expect(page.getByRole("heading", { name: "Interroger les données" })).toBeVisible();
+}
+
+async function ask(page: Page, question: string) {
+  const box = page.locator("form input:not([type=checkbox])");
+  await box.fill(question);
+  await box.press("Enter");
+  await expect(page.getByRole("heading", { name: question }).last()).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.clear());
+  await login(page);
+});
+
+test("leaving the page does not stop a question", async ({ page }) => {
+  await ask(page, HERO);
+  await page.getByRole("link", { name: /Journal d'audit/ }).click();
+  await expect(page.getByRole("link", { name: /Demander/ })).toContainText("1"); // badge: one question running
+  await page.getByRole("link", { name: /Demander/ }).click();
+  await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
+});
+
+test("a reloaded page gets its question back and its answer", async ({ page }) => {
+  await ask(page, HERO);
+  await page.waitForTimeout(500); // the server has started it
+  await page.reload();
+  await expect(page.getByRole("heading", { name: HERO })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
+});
+
+test("another database is chosen without reloading, and the question goes on", async ({ page }) => {
+  await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1)); // lost on a reload
+  await ask(page, HERO);
+  const base = page.getByLabel("Base interrogée");
+  const first = await base.inputValue();
+  const other = first === "lumora-a" ? "lumora-b" : "lumora-a";
+  await base.selectOption(other);
+  await expect(page.getByRole("heading", { name: HERO })).toHaveCount(0); // the other database's own screen
+  await base.selectOption(first);
+  await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
+  expect(await page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(1);
+});
+
+test("a follow-up waits for the previous question of its conversation", async ({ page }) => {
+  await ask(page, HERO);
+  await ask(page, "Now by month");
+  await expect(page.getByText("En attente de la question précédente de cette conversation")).toBeVisible();
+  await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("span", { hasText: /^\d+ lignes$/ })).toHaveCount(2, { timeout: 30_000 });
+});

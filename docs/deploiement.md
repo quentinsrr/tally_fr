@@ -209,8 +209,10 @@ Une question continue sur le serveur quoi que fasse la page : changer d'écran, 
 recharger la page, ne l'arrête pas. Le serveur garde en mémoire les questions en cours de chaque utilisateur
 (`/api/runs`) ; une page rechargée les retrouve et reprend leur affichage. Le navigateur envoie au plus 3 questions à
 la fois, les suivantes attendent leur tour, notées dans le navigateur. Dans une même conversation, une question de
-suite attend la réponse de la précédente. Limite : cette liste est en mémoire, un redémarrage du serveur perd les
-questions en cours.
+suite attend la réponse de la précédente. Changer de base ne recharge pas la page. Chaque question est aussi notée
+dans la base de l'application (table `pending_questions`) jusqu'à sa fin : un serveur arrêté en pleine question la
+repose au démarrage suivant, pour le même utilisateur (s'il a toujours accès à la base), et la page qui s'y rattache
+reçoit la réponse.
 
 ## 9. vLLM (serveur NVIDIA, plusieurs utilisateurs)
 

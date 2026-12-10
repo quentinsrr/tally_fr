@@ -102,6 +102,7 @@ et les notes de la couche sémantique. Le score se rejoue depuis l'écran « Év
 python -m pytest -q                       # tests (PostgreSQL : TEST_DATABASE_URL ; Oracle : TEST_ORACLE_ADMIN_URL)
 ruff check src tests && ruff format --check src tests && mypy
 cd web && npx tsc --noEmit && npx eslint .
+cd web && TEST_DATABASE_URL=… npm run e2e  # navigateur (Playwright) : questions en cours, rechargement, changement de base
 sphinx-build -b html docs docs/_build/html  # documentation du code (docstrings Google, napoleon) : docs/_build/html/index.html ; en ligne : https://quentinsrr.github.io/tally_fr/
 ```
 

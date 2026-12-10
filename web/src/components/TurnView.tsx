@@ -158,9 +158,9 @@ export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
                   <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800">
                     <CheckIcon width={12} height={12} /> chaque chiffre vérifié dans le résultat
                   </span>
-                ) : (
+                ) : r.answer_source === "template" ? (
                   <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">réponse construite à partir du résultat (le modèle citait d’autres chiffres)</span>
-                )}
+                ) : null}
                 {r.answer_source !== "conversation" && <>
                   <span className="text-zinc-400">·</span>
                   <span className="text-zinc-500">{r.row_count} ligne{r.row_count > 1 ? "s" : ""}</span>
