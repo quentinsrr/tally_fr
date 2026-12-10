@@ -159,6 +159,10 @@ def agent_config(settings: Settings) -> AgentConfig:
         today=settings.effective_today,
         region_scope=settings.region_scope,
         trace_dir=settings.trace_dir,
+        allow_explain=settings.allow_explain,
+        allow_execute=settings.allow_execute,
+        show_rows=settings.show_rows,
+        send_rows_to_model=settings.send_rows_to_model,
     )
 
 

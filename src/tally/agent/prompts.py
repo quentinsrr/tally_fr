@@ -21,7 +21,7 @@ Reply with a single JSON object and nothing else:
   "plan": "2-4 short steps: which views or tables, filters, grouping, and how the answer is computed",
   "action": "sql" | "clarify" | "refuse",
   "sql": "the query (action sql)",
-  "explanation": "one or two plain-English sentences for a manager: what it measures, period, filters",
+  "explanation": "one or two plain sentences, in the language of the question: what it measures, period, filters",
   "assumptions": ["assumptions you had to make, if any"],
   "clarification": {"question": "...", "options": ["...", "..."]},
   "refusal": "why the request cannot be done (action refuse only)"
@@ -149,10 +149,10 @@ def generation_user_message(
             if turn.sql:
                 parts.append(f"    SQL: {' '.join(turn.sql.split())}")
             if turn.columns:
-                preview = json.dumps(turn.preview[:5], default=str)
-                parts.append(
-                    f"    Result: {turn.row_count} rows; columns {', '.join(turn.columns)}; first rows {preview}"
-                )
+                shape = f"    Result: {turn.row_count} rows; columns {', '.join(turn.columns)}"
+                if turn.preview:
+                    shape += f"; first rows {json.dumps(turn.preview[:5], default=str)}"
+                parts.append(shape)
             if turn.answer:
                 parts.append(f"    Answer: {turn.answer}")
         parts.append("")

@@ -22,6 +22,7 @@ function Chat() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [sqlOnly, setSqlOnly] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<Saved[]>([]);
   const [history, setHistory] = useState<ConversationSummary[]>([]);
@@ -79,9 +80,9 @@ function Chat() {
       const q = question.trim();
       if (!q || busy) return;
       setInput("");
-      void send({ question: q, conversation_id: conversationId }, q);
+      void send({ question: q, conversation_id: conversationId, sql_only: sqlOnly }, q);
     },
-    [busy, conversationId, send],
+    [busy, conversationId, send, sqlOnly],
   );
 
   useEffect(() => {
@@ -178,6 +179,10 @@ function Chat() {
             <input value={input} onChange={(e) => setInput(e.target.value)} disabled={busy}
               placeholder={turns.length ? "Question de suite, ex. « maintenant par mois » ou « seulement l'Europe »" : "ex. Chiffre d'affaires par mois en 2026"}
               className="min-w-0 flex-1 bg-transparent py-1.5 text-[14.5px] outline-none placeholder:text-zinc-400" />
+            <label title="Écrire et vérifier le SQL sans l’exécuter : aucune donnée n’est lue"
+              className="flex shrink-0 cursor-pointer items-center gap-1 text-[12px] text-zinc-600">
+              <input type="checkbox" checked={sqlOnly} onChange={(e) => setSqlOnly(e.target.checked)} /> SQL seulement
+            </label>
             <button type="submit" disabled={busy || !input.trim()}
               className={cn("flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-medium text-white", busy || !input.trim() ? "bg-zinc-300" : "bg-ink hover:bg-ink-soft")}>
               {busy ? "En cours…" : "Demander"} <SendIcon width={14} height={14} />

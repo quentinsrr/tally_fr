@@ -167,6 +167,16 @@ class Settings(BaseSettings):
     """Questions waiting for the model beyond which a new one is refused with a clear message."""
     gpu_max_wait_seconds: float = 900.0
     """Wait for a slot beyond which a question gives up."""
+    # ---- what Tally may do with the data (per database in the application; these are the defaults)
+    allow_explain: bool = True
+    """Ask the database for the query plan (checks the SQL, feeds the cost guard); reads no row."""
+    allow_execute: bool = True
+    """Run the query read-only. False = SQL generator: the SQL is written and checked, never run."""
+    show_rows: bool = True
+    """Show the rows (table, chart) to the user; False = row count and columns only."""
+    send_rows_to_model: bool = True
+    """Let the model read the rows to write the answer; False = answer built locally, the model sees no value."""
+
     # ---- local models (vLLM, OpenAI-compatible API, NVIDIA servers)
     vllm_base_url: str = "http://127.0.0.1:8001/v1"
     """vLLM's OpenAI-compatible endpoint (port 8001: 8000 is Tally's API). Several cards: one vLLM with

@@ -314,3 +314,10 @@ def test_trace_file_has_prompts_and_attempts(agent_factory: Factory, tmp_path: P
     assert trace["result"]["conversation_id"] == result.conversation_id and trace["dialect"] == "postgres"
     assert trace["result"]["attempts"][0]["stage"] == "ok" and "order_revenue" in trace["result"]["executed_sql"]
     assert trace["prompts"]["generation"][0]["role"] == "system" and trace["prompts"]["answer"]
+
+
+def test_template_answer_follows_the_reporting_language(agent_factory: Factory) -> None:
+    agent, _ = agent_factory([sql_reply(NET_BY_REGION), "NA a fait 999 999 $.", "NA a fait 1 234 567 $."])
+    agent._language = lambda: "fr"
+    result = agent.run("What was net revenue by region last calendar quarter?")
+    assert result.answer_source == "template" and result.answer.startswith("Résultat :")

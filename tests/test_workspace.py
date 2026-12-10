@@ -181,3 +181,20 @@ def test_updating_a_connection_keeps_user_access_and_layer_versions(tmp_path: Pa
     assert len(appdb.layer_versions("ventes")) == 1
     appdb.delete("ventes")
     assert appdb.layer_versions("ventes") == [] and accounts.get(user.id).connections == []  # type: ignore[union-attr]
+
+
+def test_data_access_is_stored_and_reaches_the_settings(tmp_path: Path) -> None:
+    from tally.config import Settings
+    from tally.workspace.registry import connection_settings
+
+    db = AppDatabase(tmp_path / "tally.db", SecretBox(Fernet.generate_key()))
+    db.save(_connection())
+    got = db.get("ventes")
+    assert got is not None and len(got.data_access) == 4  # everything allowed by default
+    got.data_access = ["allow_explain"]
+    db.save(got)
+    got = db.get("ventes")
+    assert got is not None and got.data_access == ["allow_explain"]
+    settings = connection_settings(Settings(), got)
+    assert settings.allow_explain and not settings.allow_execute and not settings.show_rows
+    assert not settings.send_rows_to_model

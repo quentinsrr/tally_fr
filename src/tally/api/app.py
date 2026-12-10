@@ -48,6 +48,8 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     conversation_id: str | None = Field(default=None, max_length=64)
     clarification: Clarification | None = None
+    sql_only: bool = False
+    """Write and check the SQL, do not run it (the user's « SQL seulement »)."""
 
 
 class TitleIn(BaseModel):
@@ -189,7 +191,9 @@ def create_app(
     def ask(body: AskRequest, svc: Svc) -> dict[str, Any]:
         _check_conversation(svc, body.conversation_id)
         clarification = body.clarification.model_dump() if body.clarification else None
-        result = svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification)
+        result = svc.agent.run(
+            body.question, conversation_id=body.conversation_id, clarification=clarification, sql_only=body.sql_only
+        )
         return result.to_dict()
 
     @app.post("/api/ask/stream")
@@ -205,7 +209,7 @@ def create_app(
         def work() -> None:
             try:
                 svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification,
-                              emit=emit)  # fmt: skip
+                              emit=emit, sql_only=body.sql_only)  # fmt: skip
             except Exception as exc:  # report, never hang the stream
                 log.exception("ask.failed")
                 loop.call_soon_threadsafe(queue.put_nowait, ("error", {"error": type(exc).__name__}))

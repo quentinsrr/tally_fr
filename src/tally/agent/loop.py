@@ -87,6 +87,14 @@ class AgentConfig:
     today: dt.date = dt.date(2026, 10, 1)
     region_scope: str = "*"
     generate_answer: bool = True
+    allow_explain: bool = True
+    """Ask the database for the plan (catches unknown columns, feeds the cost guard); no row is read."""
+    allow_execute: bool = True
+    """Run the query read-only. Off = SQL generator: the SQL is written and checked, never run."""
+    show_rows: bool = True
+    """Send the rows (table, chart) to the user; off = only the row count and the columns."""
+    send_rows_to_model: bool = True
+    """Let the model read the rows to write the answer; off = the answer is built locally, the model sees no value."""
     trace_dir: Path | None = None
     """When set, one JSON file per question with the prompts, every attempt and the result (see `tally trace`)."""
 
@@ -143,6 +151,8 @@ class AgentResult:
     answer: str = ""
     answer_check: dict[str, Any] | None = None
     answer_source: str = ""
+    data: dict[str, bool] = field(default_factory=dict)
+    """What happened to the data: executed, rows_shown, rows_to_model."""
     result_issues: list[str] = field(default_factory=list)
     """Shape problems left after the correction budget (e.g. "per month" asked, no month column): shown, not fatal."""
     clarification: dict[str, Any] | None = None
@@ -229,6 +239,7 @@ class Agent:
         conversation_id: str | None = None,
         clarification: dict[str, str] | None = None,
         emit: Emit | None = None,
+        sql_only: bool = False,
     ) -> AgentResult:
         """Answer a question.
 
@@ -237,6 +248,7 @@ class Agent:
             conversation_id: Continue this conversation (None starts one).
             clarification: The option chosen for a pending ambiguity (``id`` and ``value``).
             emit: Called with each event (``step``, ``done``...) as it happens, for streaming.
+            sql_only: Write and check the SQL but do not run it (the user's « SQL seulement »).
 
         Returns:
             The result; errors are reported in it, not raised.
@@ -254,11 +266,13 @@ class Agent:
         self._resolve_reply(result, turns, clarification, resolved)
         answered = [t for t in turns if t.status == "answered"]
         try:
-            self._run(result, sink, answered, resolved)
+            self._run(result, sink, answered, resolved, sql_only)
         except LLMError as exc:
             result.status = "error"
             result.error = f"model error: {exc}"
             sink.step("error", "The model request failed", {"error": str(exc)[:300]})
+        if not self.config.show_rows:  # whatever the outcome: nothing of the data is kept, streamed or traced
+            result.rows, result.chart, result.truncated = [], None, False
         result.resolved = resolved
         result.total_ms = round((time.monotonic() - started) * 1000, 1)
         self._persist(result)
@@ -331,7 +345,14 @@ class Agent:
         graph.add_edge("answer", END)
         return graph.compile()
 
-    def _run(self, result: AgentResult, sink: _Sink, answered: list[TurnRecord], resolved: dict[str, str]) -> None:
+    def _run(
+        self,
+        result: AgentResult,
+        sink: _Sink,
+        answered: list[TurnRecord],
+        resolved: dict[str, str],
+        sql_only: bool = False,
+    ) -> None:
         state: _State = {
             "result": result,
             "sink": sink,
@@ -341,6 +362,7 @@ class Agent:
             "attempt_no": 0,
             "empty_retry_used": False,
             "last_error": "",
+            "execute": self.config.allow_execute and not sql_only,
         }
         self.graph.invoke(state, {"recursion_limit": 20 + 4 * self.config.max_corrections})
 
@@ -395,9 +417,9 @@ class Agent:
                 question=t.question,
                 sql=t.sql,
                 columns=t.columns,
-                preview=t.preview,
+                preview=t.preview if cfg.send_rows_to_model else [],
                 row_count=t.row_count,
-                answer=t.answer,
+                answer=t.answer if cfg.send_rows_to_model else "",
             )
             for t in state["answered"][-cfg.history_turns :]
         ]
@@ -471,7 +493,7 @@ class Agent:
         plan = state["plan"]
         assert plan is not None
         outcome = self._check_and_execute(
-            state["result"], state["sink"], plan, state["attempt_no"], state["empty_retry_used"]
+            state["result"], state["sink"], plan, state["attempt_no"], state["empty_retry_used"], state["execute"]
         )
         if isinstance(outcome, QueryResult):
             return {"query_result": outcome, "route": "ok"}
@@ -497,17 +519,47 @@ class Agent:
 
     def _node_chart(self, state: _State) -> dict[str, Any]:
         result = state["result"]
+        if not state["execute"] or not self.config.show_rows:
+            return {}  # a chart shows the values
         chart = recommend_chart(result.columns, result.column_types, result.rows)
         result.chart = chart.to_dict()
         state["sink"].step("chart", f"Chart: {chart.type}", {"type": chart.type, "reason": chart.reason})
         return {}
 
     def _node_answer(self, state: _State) -> dict[str, Any]:
+        cfg, result, sink = self.config, state["result"], state["sink"]
         query_result = state["query_result"]
-        if self.config.generate_answer and query_result is not None:
-            self._answer(state["result"], state["sink"], query_result)
-        state["result"].status = "answered"
+        result.data = {
+            "executed": state["execute"],
+            "rows_shown": state["execute"] and cfg.show_rows,
+            "rows_to_model": state["execute"] and cfg.send_rows_to_model,
+        }
+        if not state["execute"]:
+            result.answer, result.answer_source = result.explanation, "sql_only"
+        elif not cfg.send_rows_to_model:
+            # The model never sees a value: the answer is built here, from the result or from its shape only.
+            if cfg.show_rows:
+                result.answer = template_answer(
+                    result.columns, result.rows, result.row_count, result.truncated, self._currency(), self._language()
+                )
+            else:
+                result.answer = self._shape_answer(result)
+            result.answer_source = "local"
+            sink.step("answer", "Answer written without sending the data to the model", {"answer": result.answer})
+        elif cfg.generate_answer and query_result is not None:
+            self._answer(result, sink, query_result)
+        result.status = "answered"
         return {}
+
+    def _shape_answer(self, result: AgentResult) -> str:
+        """What can be said without a single value: the number of rows and the columns."""
+        columns = ", ".join(result.columns)
+        if self._language() == "fr":
+            return (
+                f"La requête renvoie {result.row_count} ligne(s) (colonnes : {columns}). "
+                "Les données ne sont pas affichées."
+            )
+        return f"The query returns {result.row_count} row(s) (columns: {columns}). The data is not shown."
 
     def _record_plan(self, result: AgentResult, plan: ModelPlan) -> None:
         result.sql = plan.sql
@@ -518,7 +570,13 @@ class Agent:
                 result.assumptions.append(assumption)
 
     def _check_and_execute(
-        self, result: AgentResult, sink: _Sink, plan: ModelPlan, attempt_no: int, empty_retry_used: bool
+        self,
+        result: AgentResult,
+        sink: _Sink,
+        plan: ModelPlan,
+        attempt_no: int,
+        empty_retry_used: bool,
+        execute: bool = True,
     ) -> QueryResult | tuple[str, bool] | None:
         """A QueryResult on success, (feedback, was_empty) to retry, or None when the request is blocked."""
         cfg = self.config
@@ -545,48 +603,57 @@ class Agent:
         result.executed_sql = validation.sql
         attempt.executed_sql = validation.sql
 
-        t1 = time.monotonic()
-        try:
-            cost = self.executor.explain(validation.sql)
-        except QueryError as exc:
+        if cfg.allow_explain:
+            t1 = time.monotonic()
+            try:
+                cost = self.executor.explain(validation.sql)
+            except QueryError as exc:
+                result.db_ms += (time.monotonic() - t1) * 1000
+                attempt.stage, attempt.error = "execution", str(exc)
+                sink.step("execution", "The database rejected the query", {"error": str(exc)}, t1)
+                if exc.permission:
+                    self._block(result, sink, "database", [str(exc)], plan.sql)
+                    return None
+                return f"{DIALECT_NAMES.get(self.validator.dialect, 'database')} error: {exc}", False
             result.db_ms += (time.monotonic() - t1) * 1000
-            attempt.stage, attempt.error = "execution", str(exc)
-            sink.step("execution", "The database rejected the query", {"error": str(exc)}, t1)
-            if exc.permission:
-                self._block(result, sink, "database", [str(exc)], plan.sql)
-                return None
-            return f"{DIALECT_NAMES.get(self.validator.dialect, 'database')} error: {exc}", False
-        result.db_ms += (time.monotonic() - t1) * 1000
-        result.plan_cost = cost.total_cost
-        attempt.plan_cost = cost.total_cost
-        too_costly = cost.total_cost > cfg.max_plan_cost or cost.plan_rows > cfg.max_plan_rows
-        sink.step(
-            "cost",
-            "Cost check passed" if not too_costly else "Query too expensive",
-            {
-                "total_cost": cost.total_cost,
-                "plan_rows": cost.plan_rows,
-                "max_cost": cfg.max_plan_cost,
-                "max_rows": cfg.max_plan_rows,
-            },
-            t1,
-        )
-        if too_costly:
-            attempt.stage = "cost"
-            if cost.plan_rows > cfg.max_plan_rows:
-                attempt.error = (
-                    f"a step of the plan is estimated at {cost.plan_rows:,.0f} rows, above the limit of "
-                    f"{cfg.max_plan_rows:,.0f}"
-                )
-            else:
-                attempt.error = f"estimated cost {cost.total_cost:,.0f} is above the limit of {cfg.max_plan_cost:,.0f}"
-            if attempt_no >= cfg.max_corrections:
-                self._block(result, sink, "cost_guard", [attempt.error], plan.sql)
-                return None
-            return (
-                f"the query is too expensive ({attempt.error}). Aggregate earlier, filter by date and avoid "
-                "cross joins."
-            ), False
+            result.plan_cost = cost.total_cost
+            attempt.plan_cost = cost.total_cost
+            too_costly = cost.total_cost > cfg.max_plan_cost or cost.plan_rows > cfg.max_plan_rows
+            sink.step(
+                "cost",
+                "Cost check passed" if not too_costly else "Query too expensive",
+                {
+                    "total_cost": cost.total_cost,
+                    "plan_rows": cost.plan_rows,
+                    "max_cost": cfg.max_plan_cost,
+                    "max_rows": cfg.max_plan_rows,
+                },
+                t1,
+            )
+            if too_costly:
+                attempt.stage = "cost"
+                if cost.plan_rows > cfg.max_plan_rows:
+                    attempt.error = (
+                        f"a step of the plan is estimated at {cost.plan_rows:,.0f} rows, above the limit of "
+                        f"{cfg.max_plan_rows:,.0f}"
+                    )
+                else:
+                    attempt.error = (
+                        f"estimated cost {cost.total_cost:,.0f} is above the limit of {cfg.max_plan_cost:,.0f}"
+                    )
+                if attempt_no >= cfg.max_corrections:
+                    self._block(result, sink, "cost_guard", [attempt.error], plan.sql)
+                    return None
+                return (
+                    f"the query is too expensive ({attempt.error}). Aggregate earlier, filter by date and avoid "
+                    "cross joins."
+                ), False
+
+        if not execute:
+            # SQL generator mode: checked (statically, and by EXPLAIN when allowed), never run.
+            attempt.stage = "ok"
+            sink.step("result", "SQL ready, not run on the database", {"executed": False})
+            return QueryResult(columns=[], rows=[])
 
         t2 = time.monotonic()
         try:
@@ -634,7 +701,7 @@ class Agent:
             "Result",
             {
                 "columns": result.columns,
-                "rows": result.rows[:200],
+                "rows": result.rows[:200] if self.config.show_rows else [],
                 "row_count": result.row_count,
                 "truncated": result.truncated,
                 "issues": issues,
@@ -694,7 +761,9 @@ class Agent:
             messages.append({"role": "user", "content": answer_correction_message(check.unsupported, check.issues)})
         if check is None or not check.ok:
             first_check = check
-            answer = template_answer(result.columns, rows, result.row_count, result.truncated, self._currency())
+            answer = template_answer(
+                result.columns, rows, result.row_count, result.truncated, self._currency(), self._language()
+            )
             result.answer_source = "template"
             check = check_answer(
                 answer,
@@ -905,6 +974,7 @@ class _State(TypedDict, total=False):
     empty_retry_used: bool
     last_error: str
     route: str
+    execute: bool
 
 
 def _route(state: _State) -> str:

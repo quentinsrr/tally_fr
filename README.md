@@ -29,6 +29,9 @@ Version adaptée de [gelevanog/text-to-sql-agent](https://github.com/gelevanog/t
   - Les affirmations du type « le plus élevé » sont comparées au maximum réel.
   - Sinon, la réponse est réécrite ou remplacée par un modèle de réponse fiable.
 - **Exemples validés** : les questions de test d'une base (écran « Évaluation ») servent d'exemples au modèle ; les plus proches de la question sont ajoutées au prompt.
+- **Confidentialité réglable** : par base, l'admin choisit si Tally peut vérifier le SQL sur la base, l'exécuter,
+  montrer les données et les envoyer au modèle. L'utilisateur peut aussi cocher « SQL seulement » pour une question :
+  la requête est écrite et contrôlée, sans être exécutée.
 - **Conversation** : les questions de suite (« seulement pour mars », « et par mois ? ») reprennent la requête
   précédente.
 
@@ -38,7 +41,7 @@ Tout se règle dans l'application, sans toucher aux fichiers du serveur, par un 
 
 | Écran | Rôle |
 |---|---|
-| Bases de données | ajouter, modifier, tester des connexions Oracle ou PostgreSQL (alerte si le compte peut écrire), plusieurs schémas par base |
+| Bases de données | ajouter, modifier, tester des connexions Oracle ou PostgreSQL (alerte si le compte peut écrire), plusieurs schémas par base ; cases « ce que Tally peut faire des données » (vérifier par EXPLAIN, exécuter, montrer les données, les envoyer au modèle) : tout décoché = générateur de SQL pur |
 | Tables | exposer ou masquer des tables, marquer les colonnes de données personnelles, décrire tables et colonnes, ajouter des notes pour l'IA (bouton « Décrire et annoter ») |
 | Règles et vocabulaire | règles métier, synonymes, indicateurs, vues sémantiques (avec leurs notes) et jointures, avec des boutons Ajouter / Supprimer, sans écrire de YAML |
 | Couche sémantique | éditeur YAML avec vérification contre la base, import/export, versions et restauration |

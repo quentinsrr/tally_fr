@@ -4,11 +4,18 @@ import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { useSession } from "@/components/Session";
-import { api, type ConnectionForm, type ConnectionSummary, type ConnectionTest } from "@/lib/api";
+import { api, type ConnectionForm, type ConnectionSummary, type ConnectionTest, type DataAccess } from "@/lib/api";
 import { cn } from "@/lib/format";
 
 const PORTS = { oracle: 1521, postgres: 5432 } as const;
-const NEW: ConnectionForm = { id: "", name: "", dialect: "oracle", host: "", port: null, database: "", username: "", password: "", data_schema: "", extra_schemas: "" };
+const NEW: ConnectionForm = { id: "", name: "", dialect: "oracle", host: "", port: null, database: "", username: "", password: "", data_schema: "", extra_schemas: "",
+  data_access: ["allow_explain", "allow_execute", "show_rows", "send_rows_to_model"] };
+const ACCESS: [DataAccess, string, string][] = [
+  ["allow_explain", "Vérifier le SQL sur la base", "Plan d’exécution (EXPLAIN) : détecte les colonnes inconnues et les requêtes trop coûteuses, sans lire de ligne."],
+  ["allow_execute", "Exécuter la requête", "En lecture seule. Décoché : Tally n’est qu’un générateur de SQL, à copier et exécuter soi-même."],
+  ["show_rows", "Montrer les données à l’utilisateur", "Tableau et graphique. Décoché : seulement le nombre de lignes et les colonnes."],
+  ["send_rows_to_model", "Envoyer les données au modèle", "Pour qu’il rédige la réponse. Décoché : la réponse est construite par Tally, le modèle ne voit aucune valeur."],
+];
 
 /** "Séjours CHU 2024" -> "sejours-chu-2024" (the identifier of a new connection). */
 function slug(name: string): string {
@@ -37,6 +44,7 @@ export default function DatabasesPage() {
       id: item.id, name: item.name, dialect: item.dialect as ConnectionForm["dialect"], host: item.host ?? "", port: item.port ?? null,
       database: item.database ?? "", username: item.username ?? "", password: "", data_schema: item.data_schema ?? "",
       extra_schemas: (item.extra_schemas ?? []).join(", "),
+      data_access: item.data_access ?? NEW.data_access,
     } : { ...NEW });
   };
 
@@ -179,6 +187,18 @@ export default function DatabasesPage() {
               <input type="password" autoComplete="new-password" required={!editing} value={form.password} onChange={(e) => set({ password: e.target.value })} className={INPUT} />
             </Field>
           </div>
+
+          <fieldset className="mt-4 rounded-md border border-line px-3 py-2">
+            <legend className="px-1 text-[12px] font-medium text-zinc-600">Ce que Tally peut faire des données</legend>
+            {ACCESS.map(([key, label, help]) => (
+              <label key={key} className="flex items-start gap-2 py-1 text-[13px]">
+                <input type="checkbox" className="mt-0.5" checked={form.data_access.includes(key)}
+                  onChange={(e) => set({ data_access: e.target.checked ? [...form.data_access, key] : form.data_access.filter((a) => a !== key) })} />
+                <span><span className="font-medium text-zinc-800">{label}</span> <span className="text-zinc-500">— {help}</span></span>
+              </label>
+            ))}
+            {form.data_access.length === 0 && <p className="text-[12px] text-sky-800">Tout décoché : générateur de SQL pur, seul le schéma est lu.</p>}
+          </fieldset>
 
           {test && (
             <div className={cn("mt-4 rounded-md px-3 py-2 text-[13px]", test.ok ? (test.warnings?.length ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800") : "bg-red-50 text-red-800")}>

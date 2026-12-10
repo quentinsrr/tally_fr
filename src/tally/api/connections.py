@@ -16,7 +16,7 @@ from tally.api.auth import Admin, CurrentUser
 from tally.schema.semantic import parse_semantic_layer
 from tally.services import introspect_schema, layer_problems
 from tally.workspace.accounts import User
-from tally.workspace.appdb import DEFAULT_PORTS, Connection
+from tally.workspace.appdb import DATA_ACCESS, DEFAULT_PORTS, Connection
 from tally.workspace.layer_edit import all_tables_layer, apply_exposure, apply_vocabulary, exposure, vocabulary
 from tally.workspace.registry import Workspace, connection_layer, connection_settings
 
@@ -36,6 +36,8 @@ class ConnectionIn(BaseModel):
     data_schema: str = Field(min_length=1, max_length=128)
     extra_schemas: list[str] = Field(default_factory=list, max_length=50)
     """Also accepted as one string "a, b" (the form's text field)."""
+    data_access: list[str] = Field(default_factory=lambda: list(DATA_ACCESS))
+    """Allowed uses of the data (see tally.workspace.appdb.DATA_ACCESS); empty = SQL generator only."""
 
     @field_validator("extra_schemas", mode="before")
     @classmethod
@@ -63,6 +65,7 @@ class ConnectionIn(BaseModel):
             data_schema=self.data_schema.strip(),
             layer_yaml=layer_yaml,
             extra_schemas=list(dict.fromkeys(s.strip() for s in self.extra_schemas if s.strip())),
+            data_access=[a for a in DATA_ACCESS if a in self.data_access],
         )
 
 

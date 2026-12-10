@@ -47,6 +47,7 @@ export type AgentResult = {
   answer: string;
   answer_check: { ok: boolean; numbers: string[]; unsupported: string[] } | null;
   answer_source: string;
+  data?: { executed?: boolean; rows_shown?: boolean; rows_to_model?: boolean };
   clarification: Clarification | null;
   blocked: Blocked | null;
   error: string;
@@ -307,10 +308,11 @@ export type UserRow = {
 };
 
 export type ConnectionSummary = { id: string; name: string; dialect: string; host?: string; port?: number;
-  database?: string; username?: string; data_schema?: string; extra_schemas?: string[]; has_password?: boolean; has_layer?: boolean;
+  database?: string; username?: string; data_schema?: string; extra_schemas?: string[]; data_access?: DataAccess[]; has_password?: boolean; has_layer?: boolean;
   updated_at?: string };
 export type ConnectionForm = { id: string; name: string; dialect: "oracle" | "postgres"; host: string; port: number | null;
-  database: string; username: string; password: string; data_schema: string; extra_schemas: string };
+  database: string; username: string; password: string; data_schema: string; extra_schemas: string; data_access: DataAccess[] };
+export type DataAccess = "allow_explain" | "allow_execute" | "show_rows" | "send_rows_to_model";
 export type ConnectionTest = { ok: boolean; error?: string; tables?: string[]; views?: string[]; write_rights?: string[];
   warnings?: string[] };
 export type ExposedColumn = { name: string; type: string; primary_key: boolean; pii: boolean; granted: boolean; suggested: boolean;
@@ -409,7 +411,8 @@ export const api = {
     json<LayerSave>(`/api/connections/${id}/layer/versions/${version}/restore`, send("POST", { force })),
 };
 
-export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null };
+export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null;
+  sql_only?: boolean };
 
 /** POST /api/ask/stream and call back for each server-sent event. */
 export async function askStream(

@@ -119,7 +119,13 @@ export function TurnView({ turn, onClarify, onSave, busy }: Props) {
             <div className="rounded-lg border border-line bg-white px-5 py-4">
               <p className="text-[15px] leading-relaxed text-zinc-800">{r.answer}</p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[11.5px]">
-                {r.answer_check?.ok && r.answer_source !== "template" ? (
+                {r.answer_source === "sql_only" ? (
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-800">SQL écrit et vérifié, non exécuté : aucune donnée lue</span>
+                ) : r.answer_source === "local" ? (
+                  <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-800">
+                    {r.data?.rows_shown ? "réponse construite sans envoyer les données au modèle" : "données non affichées ni envoyées au modèle"}
+                  </span>
+                ) : r.answer_check?.ok && r.answer_source !== "template" ? (
                   <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-800">
                     <CheckIcon width={12} height={12} /> chaque chiffre vérifié dans le résultat
                   </span>
@@ -145,12 +151,12 @@ export function TurnView({ turn, onClarify, onSave, busy }: Props) {
                 <ChartView spec={r.chart} />
               </div>
             )}
-            <div>
+            {r.data?.rows_shown !== false && <div>
               <button type="button" onClick={() => setShowTable((v) => !v)} className="mb-1.5 text-[12px] font-medium text-zinc-500 hover:text-zinc-800">
                 {showTable ? "Masquer" : "Afficher"} le tableau de résultat
               </button>
               {showTable && <ResultTable columns={r.columns} rows={r.rows} rowCount={r.row_count} truncated={r.truncated} />}
-            </div>
+            </div>}
           </>
         )}
 

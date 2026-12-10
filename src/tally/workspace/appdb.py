@@ -24,7 +24,12 @@ DIALECTS = ("oracle", "postgres")
 DEFAULT_PORTS = {"oracle": 1521, "postgres": 5432}
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]{0,127}$")
-_MIGRATIONS = ("ALTER TABLE connections ADD COLUMN extra_schemas TEXT NOT NULL DEFAULT ''",)
+DATA_ACCESS = ("allow_explain", "allow_execute", "show_rows", "send_rows_to_model")
+"""What Tally may do with the data of a connection (each one can be switched off by an administrator)."""
+_MIGRATIONS = {
+    "extra_schemas": "ALTER TABLE connections ADD COLUMN extra_schemas TEXT NOT NULL DEFAULT ''",
+    "data_access": f"ALTER TABLE connections ADD COLUMN data_access TEXT NOT NULL DEFAULT '{','.join(DATA_ACCESS)}'",
+}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS connections (
@@ -80,6 +85,8 @@ class Connection:
     layer_yaml: str = ""
     extra_schemas: list[str] = field(default_factory=list)
     """Other schemas of the same database open to questions; their tables are written schema.table."""
+    data_access: list[str] = field(default_factory=lambda: list(DATA_ACCESS))
+    """Allowed uses of the data, among DATA_ACCESS: all by default; none = a pure SQL generator."""
     created_at: str = ""
     updated_at: str = ""
 
@@ -139,8 +146,8 @@ class AppDatabase:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(connections)")}
-            if "extra_schemas" not in columns:
-                for statement in _MIGRATIONS:
+            for column, statement in _MIGRATIONS.items():
+                if column not in columns:
                     conn.execute(statement)
 
     @contextmanager
@@ -164,6 +171,7 @@ class AppDatabase:
         data = dict(row)
         data["password"] = self.box.decrypt(data.pop("password_enc"))
         data["extra_schemas"] = [s for s in (data.get("extra_schemas") or "").split(",") if s]
+        data["data_access"] = [s for s in (data.get("data_access") or "").split(",") if s in DATA_ACCESS]
         return Connection(**data)
 
     def connections(self) -> list[Connection]:
@@ -201,13 +209,14 @@ class AppDatabase:
                 # An upsert, not INSERT OR REPLACE: a replace deletes the row first, and with it (ON DELETE CASCADE)
                 # the layer versions of the connection.
                 "INSERT INTO connections (id, name, dialect, host, port, database, username, password_enc,"
-                " data_schema, layer_yaml, created_at, updated_at, extra_schemas)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " data_schema, layer_yaml, created_at, updated_at, extra_schemas, data_access)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT(id) DO UPDATE SET name = excluded.name, dialect = excluded.dialect,"
                 " host = excluded.host, port = excluded.port, database = excluded.database,"
                 " username = excluded.username, password_enc = excluded.password_enc,"
                 " data_schema = excluded.data_schema, layer_yaml = excluded.layer_yaml,"
-                " updated_at = excluded.updated_at, extra_schemas = excluded.extra_schemas",
+                " updated_at = excluded.updated_at, extra_schemas = excluded.extra_schemas,"
+                " data_access = excluded.data_access",
                 (
                     connection.id,
                     connection.name,
@@ -222,6 +231,7 @@ class AppDatabase:
                     connection.created_at,
                     connection.updated_at,
                     ",".join(connection.extra_schemas),
+                    ",".join(a for a in DATA_ACCESS if a in connection.data_access),
                 ),
             )
         return connection

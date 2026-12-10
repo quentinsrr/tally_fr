@@ -12,7 +12,7 @@ from tally.schema.semantic import EMPTY_LAYER, SemanticLayer, parse_semantic_lay
 from tally.services import Services, build_services, introspect_schema
 from tally.workspace.accounts import Accounts
 from tally.workspace.app_settings import check_overrides, effective
-from tally.workspace.appdb import DEFAULT_PORTS, AppDatabase, Connection
+from tally.workspace.appdb import DATA_ACCESS, DEFAULT_PORTS, AppDatabase, Connection
 from tally.workspace.evaluations import Evaluations
 from tally.workspace.history import SqliteStore
 from tally.workspace.secrets import SecretBox
@@ -30,6 +30,7 @@ def connection_settings(base: Settings, connection: Connection) -> Settings:
         "extra_schemas": connection.extra_schemas,
         "seed_demo": False,
         "region_scope": "*",
+        **{access: access in connection.data_access for access in DATA_ACCESS},
     }
     if connection.dialect == "postgres":
         # Only a read-only account is given: it also reads the catalog (what it can see is what it may query).
