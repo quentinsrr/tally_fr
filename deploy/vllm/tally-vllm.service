@@ -1,0 +1,30 @@
+# Service systemd de vLLM pour Tally (serveur NVIDIA). Cf. docs/deploiement.md § 9.
+#
+# Installé par ./installer.sh serveur --vllm (User adapté : deploy/vllm/tally-vllm.local.service). À la main :
+#   sudo cp deploy/vllm/tally-vllm.local.service /etc/systemd/system/tally-vllm.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now tally-vllm
+#   journalctl -u tally-vllm -f        # attendre « Application startup complete » (premier lancement : téléchargement)
+#
+# Vérification : curl -s -H "Authorization: Bearer $VLLM_API_KEY" http://127.0.0.1:8001/v1/models
+
+[Unit]
+Description=vLLM (modèle de Tally)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/tally/vllm.env
+# --enable-prefix-caching : le début des prompts de Tally (consignes, schéma) est lu une fois puis réutilisé.
+ExecStart=/opt/tally-vllm/bin/vllm serve ${VLLM_MODELE} \
+    --served-model-name ${VLLM_NOM} --host 127.0.0.1 --port ${VLLM_PORT} \
+    --data-parallel-size ${VLLM_CARTES} --max-model-len ${VLLM_CONTEXTE} \
+    --gpu-memory-utilization ${VLLM_MEMOIRE} --max-num-seqs ${VLLM_SEQUENCES} --enable-prefix-caching
+Restart=on-failure
+RestartSec=30
+# Le premier lancement télécharge le modèle (plusieurs Go).
+TimeoutStartSec=1800
+# Compte de service (jamais root) : le compte de Tally convient.
+User=tally
+
+[Install]
+WantedBy=multi-user.target

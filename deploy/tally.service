@@ -1,0 +1,28 @@
+# Service systemd de Tally (serveur et interface, via tally.sh).
+#
+# Installé par ./installer.sh serveur --systemd, qui adapte User et les chemins à la machine
+# (copie adaptée : deploy/tally.local.service). À la main :
+#   sudo cp deploy/tally.local.service /etc/systemd/system/tally.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now tally
+#
+# Mise à jour du code : git pull && ./installer.sh serveur --systemd (recompile l'interface, redémarre).
+# État : systemctl status tally ; journaux : ./tally.sh journaux
+
+[Unit]
+Description=Tally (questions en langage courant sur les bases de données)
+Wants=network-online.target
+After=network-online.target ollama.service tally-vllm.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Compte propriétaire du dépôt (jamais root) : il lit .env, écrit instance/ et .cache/.
+User=tally
+WorkingDirectory=/srv/tally
+ExecStart=/srv/tally/tally.sh demarrer
+ExecStop=/srv/tally/tally.sh arreter
+# La première compilation de l'interface prend une à deux minutes.
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

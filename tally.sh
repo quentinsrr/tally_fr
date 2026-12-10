@@ -19,7 +19,12 @@
 set -euo pipefail
 
 RACINE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PY="${TALLY_PYTHON:-$HOME/micromamba/envs/text2sql/bin/python}"
+# Python : TALLY_PYTHON, sinon l'environnement micromamba du poste de développement, sinon celui d'installer.sh (.venv).
+if [[ -n "${TALLY_PYTHON:-}" ]]; then PY="$TALLY_PYTHON"
+elif [[ -x "$HOME/micromamba/envs/text2sql/bin/python" ]]; then PY="$HOME/micromamba/envs/text2sql/bin/python"
+else PY="$RACINE/.venv/bin/python"; fi
+# Node.js téléchargé par installer.sh quand la machine n'en a pas.
+[[ -x "$RACINE/.outils/node/bin/node" ]] && export PATH="$RACINE/.outils/node/bin:$PATH"
 TALLY="$(dirname "$PY")/tally"
 RUN="$RACINE/.cache/run"
 PORT_API="${TALLY_PORT_API:-8000}"
@@ -58,6 +63,14 @@ prerequis() {
     curl -sf "$url/api/tags" >/dev/null || echec "Ollama ne répond pas sur $url (lancer : ollama serve)"
     curl -sf "$url/api/tags" | grep -q "\"$modele\"" || echec "modèle absent d'Ollama : $modele (ollama pull $modele)"
     ok "Ollama : $modele"
+  elif [[ "$fournisseur" == vllm ]]; then
+    url="$(reglage TALLY_VLLM_BASE_URL)"; url="${url:-http://127.0.0.1:8001/v1}"
+    for _ in $(seq 60); do   # vLLM démarré en même temps que le serveur : il charge le modèle
+      curl -sf -H "Authorization: Bearer $(reglage TALLY_VLLM_API_KEY)" "$url/models" >/dev/null && break; sleep 5
+    done
+    curl -sf -H "Authorization: Bearer $(reglage TALLY_VLLM_API_KEY)" "$url/models" >/dev/null \
+      || echec "vLLM ne répond pas sur $url (journalctl -u tally-vllm -f)"
+    ok "vLLM : $url"
   fi
 
   if [[ "$(reglage TALLY_DB_DIALECT)" == oracle ]]; then

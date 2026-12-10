@@ -10,6 +10,43 @@ navigateur ──HTTPS──▶ Caddy (443) ──▶ interface  127.0.0.1:3000 
 
 L'API et l'interface n'écoutent que sur 127.0.0.1 : seul Caddy est joignable depuis le réseau, en HTTPS.
 
+## Installation en une commande
+
+`installer.sh` fait les sections 1 à 5 et la 9, comme dans MedFlow. Chaque étape vérifie d'abord si elle est déjà
+faite : le relancer est sans risque, et il ne remplace jamais un `.env` existant. Journal : `installation.log`.
+
+```bash
+git clone https://github.com/quentinsrr/tally_fr.git /srv/tally && cd /srv/tally   # compte « tally »
+./installer.sh prerequis                 # une fois, sudo : git, curl, make, Ollama (version figée) ; pilote NVIDIA contrôlé
+./installer.sh serveur --vllm --systemd  # cartes NVIDIA récentes : vLLM ; sans --vllm : Ollama
+# remplir dans .env la première base à interroger, puis :
+sudo systemctl restart tally
+./installer.sh verifier                  # contrôle seul, à tout moment
+```
+
+`serveur` :
+
+1. crée l'environnement Python 3.12 (`.venv`, dépendances et empreintes de `uv.lock`) et installe l'interface ;
+   uv et Node.js sont téléchargés dans `.outils/` s'ils manquent (versions figées, empreintes vérifiées) ;
+2. détecte les cartes NVIDIA (`nvidia-smi` : nombre, mémoire, capacité) et choisit le fournisseur du modèle :
+   - `--vllm` : vLLM, une copie du modèle par carte. Le modèle est Qwen2.5-Coder 14B, en version complète sur des
+     cartes de 40 Go ou plus, en AWQ (4 bits) en dessous. Il faut la capacité 7.5 ou plus (Turing, Ampere, Ada,
+     Hopper) ; une V100 (7.0) garde Ollama ;
+   - sinon Ollama, avec les réglages de `deploy/ollama-tally.conf` sur cartes NVIDIA. Le script propose `--vllm`
+     quand les cartes le permettent ;
+3. crée `.env` depuis `.env.example`, s'il n'existe pas : mode production, fournisseur, modèle, clé de vLLM ;
+4. installe le modèle :
+   - vLLM : environnement séparé dans `/opt/tally-vllm`, version figée dans `deploy/vllm/requirements.txt` ; réglages
+     calculés pour la machine dans `/etc/tally/vllm.env` (droits 600, la clé y est) ; service `tally-vllm` ;
+     attente du téléchargement et du chargement du modèle ;
+   - Ollama : téléchargement du modèle ;
+
+   puis un appel d'essai (`tally llm-check`) ;
+5. avec `--systemd`, installe et démarre le service `tally` (`deploy/tally.service`, adapté au compte et au dossier).
+
+Le bilan liste ce qui reste à faire : la base à interroger dans `.env`, `TALLY_COOKIE_SECURE=true` une fois en HTTPS,
+Caddy (section 4). Mise à jour : `git pull && ./installer.sh serveur --systemd`.
+
 ## 1. Prérequis
 
 - Linux, un compte système dédié (par exemple `tally`), sans droits d'administration.
@@ -84,6 +121,7 @@ Contrôle : `https://tally.exemple.fr` affiche l'écran de connexion. Après con
 
 ## 5. Démarrage automatique (systemd)
 
+`./installer.sh serveur --systemd` l'installe depuis `deploy/tally.service`. À la main,
 `/etc/systemd/system/tally.service` :
 
 ```ini
@@ -221,7 +259,12 @@ Ollama traite les questions une par une sur chaque carte. vLLM, lui, en traite d
 choix dès que plusieurs personnes interrogent Tally en même temps. Il faut une carte NVIDIA : vLLM ne tourne pas
 utilement sur une puce graphique intégrée, où Ollama reste la solution.
 
-**Lancer vLLM** (Docker, avec le NVIDIA Container Toolkit), ici sur 2 cartes :
+**Installation** : `./installer.sh serveur --vllm --systemd` (voir le début de ce guide) installe vLLM comme un
+service systemd (`deploy/vllm/`), sans Docker, comme dans MedFlow. Ses réglages sont dans `/etc/tally/vllm.env` ;
+après un changement, `sudo systemctl restart tally-vllm`. La clé est lue dans l'environnement (`VLLM_API_KEY`) : elle
+n'apparaît pas dans la liste des processus.
+
+**Variante Docker** (avec le NVIDIA Container Toolkit), ici sur 2 cartes :
 
 ```bash
 docker run -d --name vllm --restart unless-stopped --gpus all --ipc=host \

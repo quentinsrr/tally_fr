@@ -1,0 +1,7 @@
+# Environnement de vLLM, SÉPARÉ de celui de Tally (vLLM impose sa version de torch). Créé par
+# ./installer.sh serveur --vllm dans /opt/tally-vllm ; à la main :
+#   uv venv --python 3.12 /opt/tally-vllm && uv pip install --python /opt/tally-vllm/bin/python -r deploy/vllm/requirements.txt
+#
+# vLLM 0.35 demande une carte NVIDIA de capacité 7.5 ou plus (Turing : T4, RTX 20xx ; Ampere : A10, A100, RTX 30xx ;
+# Ada, Hopper…). Sur une V100 (7.0), garder Ollama (deploy/ollama-tally.conf).
+vllm==0.35.0

@@ -12,3 +12,5 @@ docs
 tests
 web
 examples/lumora/results/calls.jsonl
+.outils
+installation.log

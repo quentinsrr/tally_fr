@@ -54,6 +54,12 @@ est visible des administrateurs.
 
 ## Démarrer
 
+**Sur un serveur** (Ubuntu/Debian, avec ou sans cartes NVIDIA) : `./installer.sh prerequis`, puis
+`./installer.sh serveur --systemd`, avec `--vllm` sur des cartes NVIDIA récentes. Le script fait tout et liste ce
+qui reste à faire : voir [docs/deploiement.md](docs/deploiement.md).
+
+**Sur un poste, à la main :**
+
 Prérequis : Python 3.12, Node.js 20+, [Ollama](https://ollama.com) avec le modèle, et pour chaque base un compte en
 lecture seule (voir [docs/oracle.md](docs/oracle.md)).
 

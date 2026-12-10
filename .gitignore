@@ -53,3 +53,8 @@ graphify-out/
 # Sphinx
 docs/_build/
 docs/_autosummary/
+# installer.sh : outils téléchargés, journal, fichiers adaptés à la machine (la clé de vLLM y est)
+.outils/
+installation.log
+deploy/*.local.*
+deploy/vllm/*.local.*
