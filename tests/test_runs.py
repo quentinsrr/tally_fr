@@ -78,3 +78,12 @@ def test_a_question_cut_by_a_restart_is_asked_again_at_the_next_start(seeded: Se
         events = c.get("/api/runs/cut/stream").text
         assert "event: done" in events and '"status": "answered"' in events
     assert Runs(workspace.appdb).leftovers() == []
+
+
+def test_running_counts_only_the_owners_unfinished_questions() -> None:
+    runs = Runs()
+    first = runs.start(owner="ana", connection="c", thread="t", question="q", conversation_id=None)
+    runs.start(owner="ana", connection="c", thread="t", question="q", conversation_id=None)
+    runs.start(owner="bob", connection="c", thread="t", question="q", conversation_id=None)
+    runs.emit(first, "done", {})
+    assert runs.running("ana") == 1 and runs.running("bob") == 1

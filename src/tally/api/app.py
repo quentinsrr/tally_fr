@@ -24,7 +24,7 @@ from tally.api.auth import ActorMiddleware, CurrentUser, auth_routes
 from tally.api.connections import connection_routes
 from tally.api.eval_routes import eval_routes
 from tally.api.evaluation import load_results
-from tally.api.runs import Run, Runs
+from tally.api.runs import MAX_RUNNING_PER_USER, Run, Runs
 from tally.api.settings_routes import settings_routes
 from tally.config import Settings, get_settings
 from tally.logging_config import configure_logging, get_logger
@@ -269,6 +269,8 @@ def create_app(
     def ask_stream(body: AskRequest, svc: Svc, request: Request, user: CurrentUser) -> StreamingResponse:
         """Start a question and stream it; it goes on if the page leaves (see ``/api/runs``)."""
         _check_conversation(svc, body.conversation_id)
+        if runs.running(owner(user)) >= MAX_RUNNING_PER_USER:
+            raise HTTPException(429, f"{MAX_RUNNING_PER_USER} questions already running: wait for one to finish")
         connection = request.query_params.get("connection") or request.headers.get("x-tally-connection") or ""
         run = launch(svc, body, asker=owner(user), connection=connection)
         return follow(run.id, run.summary(), user)

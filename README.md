@@ -81,6 +81,7 @@ Installation sur un serveur partagé (HTTPS avec Caddy, systemd, sauvegardes) : 
 
 ## Documentation
 
+- [docs/guide-utilisateur.md](docs/guide-utilisateur.md) : poser ses questions, converser, ce que Tally refuse, que faire en cas d'erreur.
 - [docs/deploiement.md](docs/deploiement.md) : installer et maintenir Tally sur un serveur.
 - [docs/oracle.md](docs/oracle.md) : comptes Oracle en lecture seule et droits à accorder.
 - [docs/couche-semantique.md](docs/couche-semantique.md) : écrire la couche sémantique d'une base.

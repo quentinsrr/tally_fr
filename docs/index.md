@@ -7,6 +7,7 @@ seule, et chaque chiffre de la réponse est vérifié contre le résultat.
 :maxdepth: 2
 :caption: Guides
 
+guide-utilisateur
 deploiement
 oracle
 couche-semantique

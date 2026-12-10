@@ -24,6 +24,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from tally.workspace.appdb import AppDatabase
 
+MAX_RUNNING_PER_USER = 5
+"""Questions one user may have running at once (the browser sends 3 at most): the others' turn in the model queue."""
+
 KEEP_FINISHED_SECONDS = 600
 """How long a finished question stays listed."""
 
@@ -178,6 +181,11 @@ class Runs:
         with self._lock:
             self._prune()
             return [r.summary() for r in sorted(self._runs.values(), key=lambda r: r.started) if r.owner == owner]
+
+    def running(self, owner: str) -> int:
+        """Number of the asker's questions not finished yet."""
+        with self._lock:
+            return sum(1 for r in self._runs.values() if r.owner == owner and not r.done)
 
     def get(self, run_id: str, owner: str) -> Run | None:
         """Return one of the asker's runs, None when unknown or someone else's."""

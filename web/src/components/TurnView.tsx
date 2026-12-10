@@ -40,6 +40,7 @@ function friendlyError(error: string): string {
   if (/empty answer|cut off|could not be parsed/i.test(error))
     return `Le modèle a renvoyé une réponse inutilisable : relancer la question, ou la reformuler. (${error})`;
   if (/not reachable|unavailable/i.test(error)) return `Le serveur du modèle ne répond pas : réessayer dans un instant. (${error})`;
+  if (/already running/i.test(error)) return `Vous avez déjà plusieurs questions en cours : relancer quand l’une d’elles est finie. (${error})`;
   if (/saturated/i.test(error)) return `Trop de questions en attente : réessayer dans quelques minutes. (${error})`;
   return error;
 }
@@ -89,7 +90,7 @@ export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
 
         {turn.error && (
           <div className="flex items-center rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13.5px] text-red-800">
-            <span className="flex-1">{turn.error}</span>
+            <span className="flex-1">{friendlyError(turn.error)}</span>
             <RetryButton busy={busy} onClick={() => onRetry(turn.question)} />
           </div>
         )}
