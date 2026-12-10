@@ -80,6 +80,7 @@ jobs:
 
       - name: CLI smoke run (offline model)
         env:
+          TALLY_ENV_FILE: examples/lumora/lumora.env
           TALLY_DATABASE_URL: postgresql://tally:tally@localhost:5432/tally_test
           TALLY_LLM_PROVIDER: fake
           TALLY_LLM_LEDGER: ""
