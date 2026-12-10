@@ -146,7 +146,9 @@ export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
             <div className="rounded-lg border border-line bg-white px-5 py-4">
               <p className="text-[15px] leading-relaxed text-zinc-800">{r.answer}</p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[11.5px]">
-                {r.answer_source === "sql_only" ? (
+                {r.answer_source === "conversation" ? (
+                  <span className="rounded bg-violet-50 px-1.5 py-0.5 font-medium text-violet-800">réponse tirée de la conversation, sans nouvelle requête</span>
+                ) : r.answer_source === "sql_only" ? (
                   <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-800">SQL écrit et vérifié, non exécuté : aucune donnée lue</span>
                 ) : r.answer_source === "local" ? (
                   <span className="rounded bg-sky-50 px-1.5 py-0.5 font-medium text-sky-800">
@@ -159,8 +161,10 @@ export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
                 ) : (
                   <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">réponse construite à partir du résultat (le modèle citait d’autres chiffres)</span>
                 )}
-                <span className="text-zinc-400">·</span>
-                <span className="text-zinc-500">{r.row_count} ligne{r.row_count > 1 ? "s" : ""}</span>
+                {r.answer_source !== "conversation" && <>
+                  <span className="text-zinc-400">·</span>
+                  <span className="text-zinc-500">{r.row_count} ligne{r.row_count > 1 ? "s" : ""}</span>
+                </>}
                 <span className="text-zinc-400">·</span>
                 <span className="text-zinc-500">{ms(r.total_ms)} au total, {ms(r.db_ms)} dans la base</span>
                 <span className="text-zinc-400">·</span>
@@ -178,7 +182,7 @@ export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
                 <ChartView spec={r.chart} />
               </div>
             )}
-            {r.data?.rows_shown !== false && <div>
+            {r.data?.rows_shown !== false && r.columns.length > 0 && <div>
               <button type="button" onClick={() => setShowTable((v) => !v)} className="mb-1.5 text-[12px] font-medium text-zinc-500 hover:text-zinc-800">
                 {showTable ? "Masquer" : "Afficher"} le tableau de résultat
               </button>

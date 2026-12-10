@@ -44,6 +44,7 @@ _FR: list[tuple[re.Pattern[str], str]] = [
         (r"^1 rows in (\d+) ms$", r"1 ligne en \1 ms"),
         (r"^(\d+) rows in (\d+) ms$", r"\1 lignes en \2 ms"),
         (r"^Result$", "Résultat"),
+        (r"^Replied from the conversation, no query$", "Réponse tirée de la conversation, sans requête"),
         (r"^Answer checked against the result$", "Réponse vérifiée dans le résultat"),
         (
             r"^Answer built from the result \(the model's answer cited other numbers\)$",

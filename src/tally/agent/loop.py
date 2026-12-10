@@ -469,6 +469,16 @@ class Agent:
             result.blocked = {"layer": "model", "reasons": [plan.refusal or "the model declined the request"]}
             sink.step("blocked", "The model declined the request", result.blocked, t0)
             return {"route": "end"}
+        if plan.action == "reply":  # the conversation already holds the answer: no query, no data read
+            result.status, result.answer, result.answer_source = "answered", plan.reply, "conversation"
+            result.attempts.append(Attempt(sql="", stage="reply"))
+            sink.step(
+                "answer",
+                "Replied from the conversation, no query",
+                {"answer": plan.reply, "source": "conversation"},
+                t0,
+            )
+            return {"route": "end"}
         if plan.action == "clarify":
             result.status = "clarification"
             result.attempts.append(Attempt(sql="", stage="clarify"))

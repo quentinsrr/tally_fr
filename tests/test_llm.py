@@ -341,6 +341,9 @@ def test_reply_parsing_rejects_garbage_and_keeps_clarifications() -> None:
         parse_plan('{"action": "sql", "sql": ""}')
     plan = parse_plan('{"action": "clarify", "clarification": {"question": "Which?", "options": ["a", "b"]}}')
     assert plan.action == "clarify" and plan.clarification_options == ["a", "b"]
+    assert parse_plan('{"action": "reply", "reply": "Of course."}').reply == "Of course."
+    with pytest.raises(ReplyParseError):
+        parse_plan('{"action": "reply", "reply": ""}')
 
 
 def test_a_provider_403_is_retried_once_on_the_next_free_model(tmp_path: Path) -> None:

@@ -321,3 +321,26 @@ def test_template_answer_follows_the_reporting_language(agent_factory: Factory) 
     agent._language = lambda: "fr"
     result = agent.run("What was net revenue by region last calendar quarter?")
     assert result.answer_source == "template" and result.answer.startswith("Résultat :")
+
+
+def test_a_conversational_message_gets_a_reply_in_words_without_a_query(services: Services) -> None:
+    store = InMemoryStore()
+    model = ScriptedModel(
+        [
+            sql_reply(NET_BY_REGION),
+            "North America led.",
+            {"action": "reply", "reply": "It is net revenue: refunds are taken off, in US dollars."},
+            sql_reply(NET_BY_REGION.replace("GROUP BY", "AND region_code = 'EU' GROUP BY")),
+            "EU only.",
+        ]
+    )
+    agent = make_agent(services, llm=model, store=store)
+    first = agent.run("What was net revenue by region last calendar quarter?")
+    talk = agent.run("What does that number include?", conversation_id=first.conversation_id)
+    assert talk.status == "answered" and talk.answer_source == "conversation"
+    assert talk.answer.startswith("It is net revenue") and not talk.sql and talk.row_count == 0
+    assert talk.llm_calls == 1
+    # The reply stays in the conversation: the next question sees it, and still the query before it.
+    agent.run("Only EU", conversation_id=first.conversation_id)
+    prompt = model.prompts[3][1]["content"]
+    assert "Answer: It is net revenue" in prompt and "order_revenue" in prompt
