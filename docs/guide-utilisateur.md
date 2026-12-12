@@ -22,6 +22,10 @@ La réponse comprend :
 - **le tableau** du résultat ;
 - **la requête SQL** utilisée, avec son explication, pour qui veut la relire ou la réutiliser.
 
+« ⤓ Télécharger » au-dessus du tableau enregistre le résultat dans un fichier CSV qui s'ouvre directement dans Excel.
+Quand le résultat est trop long pour être affiché en entier, le fichier contient les lignes affichées ; pour une
+réponse rouverte depuis l'historique, seulement les premières lignes, gardées avec la conversation.
+
 ## Continuer la conversation
 
 Les questions suivantes gardent le contexte, comme dans une discussion :
@@ -65,6 +69,8 @@ Une question continue quoi que vous fassiez :
   dans la même conversation, elle attend la réponse précédente, dont elle a besoin ;
 - vous pouvez recharger la page ou la fermer : les questions en cours reviennent à la réouverture, et les réponses
   terminées entre-temps sont dans l'historique ;
+- si vous êtes sur un autre onglet, le titre de l'onglet Tally compte les réponses arrivées entre-temps (« (2)
+  Tally ») ; si vous avez accepté les notifications à la première question, le navigateur en affiche une aussi ;
 - une question lancée par erreur s'arrête avec **« ■ Arrêter »** sous ses étapes : elle quitte la file d'attente,
   ou s'arrête à l'étape suivante, et rien n'est enregistré.
 
@@ -82,8 +88,9 @@ Un message d'erreur s'affiche sous la question, avec un bouton **« ↻ Relancer
 - « Le serveur du modèle ne répond pas » : réessayez dans un instant ; si cela dure, prévenez l'administrateur.
 
 Une réponse qui vous paraît fausse : relisez la requête SQL et son explication (période, filtres), puis précisez la
-question. Signalez-la aussi à l'administrateur : il peut l'ajouter aux questions de test de la base, avec la bonne
-requête, pour que Tally s'en serve d'exemple.
+question. Signalez-la aussi avec **👎** sous la réponse, en disant en quelques mots ce qui ne va pas : elle arrive dans
+la liste de l'administrateur (écran « Évaluation » de la base), qui peut l'ajouter aux questions de test avec la bonne
+requête, pour que Tally s'en serve d'exemple. **👍** indique qu'une réponse est juste ; recliquer annule.
 
 ## Historique et favoris
 

@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 
-import type { AgentResult, Step } from "@/lib/api";
+import { api, type AgentResult, type Feedback, type Step } from "@/lib/api";
+import { downloadCsv, fileName } from "@/lib/csv";
 import { cn, ms, shortModel } from "@/lib/format";
 import { ChartView } from "./ChartView";
 import { BlockIcon, CheckIcon, QuestionIcon, StarIcon } from "./icons";
@@ -11,7 +12,36 @@ import { SqlBlock } from "./SqlBlock";
 import { StepTimeline } from "./StepTimeline";
 
 /** runId: the server's id once the question is sent (to stop it). */
-export type Turn = { id: string; question: string; steps: Step[]; result: AgentResult | null; error: string | null; runId?: string };
+export type Turn = { id: string; question: string; steps: Step[]; result: AgentResult | null; error: string | null; runId?: string; feedback?: Feedback };
+
+/** 👍 / 👎 under an answer; a 👎 asks what was wrong and goes to the administrators (Évaluation of the database). */
+function Rating({ turnId, initial }: { turnId: string; initial?: Feedback }) {
+  const [rating, setRating] = useState<-1 | 0 | 1>(initial?.rating ?? 0);
+  const [comment, setComment] = useState(initial?.comment ?? "");
+  const [state, setState] = useState<"" | "asking" | "sent" | "error">("");
+  const rate = (value: -1 | 0 | 1, text = "") =>
+    api.rate(turnId, value, text).then(() => { setRating(value); setState(value === -1 && text ? "sent" : value === -1 ? "asking" : ""); }, () => setState("error"));
+  const button = (value: -1 | 1, label: string, title: string) => (
+    <button type="button" title={title} aria-pressed={rating === value} onClick={() => void rate(rating === value ? 0 : value)}
+      className={cn("rounded px-1.5 py-0.5 hover:bg-zinc-100", rating === value ? "bg-zinc-100 opacity-100" : "opacity-60")}>{label}</button>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-zinc-500">
+      <span>Réponse juste ?</span>
+      {button(1, "👍", "Oui")}
+      {button(-1, "👎", "Non : signaler à l’administrateur")}
+      {state === "asking" && (
+        <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); void rate(-1, comment); }}>
+          <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Qu’est-ce qui ne va pas ? (facultatif)" autoFocus
+            className="w-72 rounded-md border border-zinc-300 px-2 py-0.5 text-[12px]" />
+          <button type="submit" className="rounded-md border border-zinc-300 bg-white px-2 py-0.5 hover:border-zinc-500">Envoyer</button>
+        </form>
+      )}
+      {rating === -1 && state !== "asking" && <span>signalée à l’administrateur{state === "sent" ? ", merci" : ""}</span>}
+      {state === "error" && <span className="text-red-700">non enregistré, réessayer</span>}
+    </div>
+  );
+}
 
 const LAYER: Record<string, string> = {
   validator: "Validation du SQL",
@@ -196,8 +226,16 @@ export function TurnView({ turn, onClarify, onSave, onRetry, onStop, busy }: Pro
               <button type="button" onClick={() => setShowTable((v) => !v)} className="mb-1.5 text-[12px] font-medium text-zinc-500 hover:text-zinc-800">
                 {showTable ? "Masquer" : "Afficher"} le tableau de résultat
               </button>
+              {r.rows.length > 0 && (
+                <button type="button" onClick={() => downloadCsv(fileName(r.question), r.columns, r.rows)}
+                  title="Fichier CSV qui s’ouvre dans Excel"
+                  className="mb-1.5 ml-4 text-[12px] font-medium text-zinc-500 hover:text-zinc-800">
+                  ⤓ Télécharger ({r.truncated ? `les ${r.rows.length} lignes affichées` : "CSV"})
+                </button>
+              )}
               {showTable && <ResultTable columns={r.columns} rows={r.rows} rowCount={r.row_count} truncated={r.truncated} />}
             </div>}
+            {r.turn_id && <Rating turnId={r.turn_id} initial={turn.feedback} />}
           </>
         )}
 

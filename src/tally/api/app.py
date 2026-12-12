@@ -12,7 +12,7 @@ import json
 import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -55,6 +55,13 @@ class AskRequest(BaseModel):
     """Write and check the SQL, do not run it (the user's « SQL seulement »)."""
     thread: str = Field(default="", max_length=64)
     """The browser's key for the conversation tab, given back by ``/api/runs`` after a reload."""
+
+
+class FeedbackIn(BaseModel):
+    """A user's rating of an answer: 1 right, -1 wrong, 0 none."""
+
+    rating: Literal[-1, 0, 1]
+    comment: str = Field(default="", max_length=1000)
 
 
 class TitleIn(BaseModel):
@@ -310,7 +317,17 @@ def create_app(
         turns = svc.store.turns(conversation_id)
         if not turns:
             raise HTTPException(404, "conversation not found")
-        return {"id": conversation_id, "turns": [t.to_dict() for t in turns]}
+        ratings = getattr(svc.store, "ratings", None)
+        feedback = ratings(conversation_id) if ratings else {}
+        return {"id": conversation_id, "turns": [t.to_dict() for t in turns], "feedback": feedback}
+
+    @app.put("/api/turns/{turn_id}/feedback")
+    def rate_turn(turn_id: str, body: FeedbackIn, svc: Svc) -> dict[str, Any]:
+        """Rate the answer of one of my turns; a 👎 goes to the administrators' list."""
+        rate = getattr(svc.store, "rate", None)
+        if rate is None or not rate(turn_id, body.rating, body.comment):
+            raise HTTPException(404, "answer not found")
+        return {"turn_id": turn_id, "rating": body.rating}
 
     @app.patch("/api/conversations/{conversation_id}")
     def rename_conversation(conversation_id: str, body: TitleIn, svc: Svc) -> dict[str, Any]:

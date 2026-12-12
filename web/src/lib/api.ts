@@ -28,6 +28,7 @@ export type Violation = { code: string; message: string; hard: boolean };
 
 export type AgentResult = {
   conversation_id: string;
+  turn_id?: string;
   question: string;
   asked: string;
   status: "answered" | "clarification" | "blocked" | "refused" | "error";
@@ -84,6 +85,10 @@ export type Health = {
 
 export type Saved = { id: number; question: string; description: string; category: string };
 export type ConversationSummary = { id: string; title: string; created_at: string; last_at: string; turns: number };
+/** A user's rating of an answer, and the 👎 the administrators see. */
+export type Feedback = { rating: -1 | 1; comment: string };
+export type Reported = { turn_id: string; username: string; comment: string; created_at: string; question: string; sql: string; answer: string };
+
 export type StoredTurn = {
   id: string; question: string; status: AgentResult["status"]; sql: string; explanation: string; answer: string;
   columns: string[]; preview: unknown[][]; row_count: number; created_at: string; display?: Partial<AgentResult>;
@@ -99,6 +104,7 @@ export function storedResult(conversationId: string, t: StoredTurn): AgentResult
     retrieval: {}, validation: null, plan_cost: null, steps: [], resolved: {}, llm_calls: 0, corrections: 0, model: "",
     served_models: [], total_ms: 0, llm_ms: 0, db_ms: 0,
     ...(t.display ?? {}),
+    turn_id: t.id,
   } as AgentResult;
 }
 
@@ -360,7 +366,10 @@ const send = (method: string, body?: unknown): RequestInit => ({ method, body: b
 export const api = {
   health: () => json<Health>("/health"),
   conversations: () => json<ConversationSummary[]>("/api/conversations"),
-  conversation: (id: string) => json<{ id: string; turns: StoredTurn[] }>(`/api/conversations/${id}`),
+  conversation: (id: string) => json<{ id: string; turns: StoredTurn[]; feedback?: Record<string, Feedback> }>(`/api/conversations/${id}`),
+  rate: (turnId: string, rating: -1 | 0 | 1, comment = "") => json<{ rating: number }>(`/api/turns/${turnId}/feedback`, send("PUT", { rating, comment })),
+  reported: (id: string) => json<{ reported: Reported[] }>(`/api/connections/${id}/eval/reported`),
+  dismissReported: (id: string, turnId: string) => fetch(`${API_URL}/api/connections/${id}/eval/reported/${turnId}`, { method: "DELETE", credentials: "include", headers: headers() }),
   runs: () => json<LiveRun[]>("/api/runs"),
   renameConversation: (id: string, title: string) => json<{ id: string; title: string }>(`/api/conversations/${id}`, send("PATCH", { title })),
   deleteConversation: (id: string) => json<void>(`/api/conversations/${id}`, send("DELETE")),

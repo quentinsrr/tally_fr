@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useSession } from "@/components/Session";
-import { api, type EvalItem, type EvalRun } from "@/lib/api";
+import { api, type EvalItem, type EvalRun, type Reported } from "@/lib/api";
 import { cn, ms } from "@/lib/format";
 
 const BUTTON = "rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[13px] hover:border-zinc-500 disabled:opacity-50";
@@ -48,6 +48,7 @@ export default function EvaluationPage() {
   const [checks, setChecks] = useState<Record<string, Check>>({});
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reported, setReported] = useState<Reported[]>([]);
   const file = useRef<HTMLInputElement>(null);
   const dirty = JSON.stringify(items) !== saved;
   const running = runs.find((r) => r.status === "running");
@@ -60,6 +61,7 @@ export default function EvaluationPage() {
 
   useEffect(() => {
     api.evalItems(id).then((r) => { setItems(r.items); setSaved(JSON.stringify(r.items)); }, fail);
+    api.reported(id).then((r) => setReported(r.reported), fail);
     loadRuns();
   }, [id, loadRuns]);
 
@@ -139,6 +141,37 @@ export default function EvaluationPage() {
       </header>
 
       {message && <div className={cn("rounded-md px-3 py-2 text-[13px]", message.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>{message.text}</div>}
+
+      {reported.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-[14px] font-semibold">Réponses signalées par les utilisateurs ({reported.length})</h2>
+          <p className="text-[12.5px] text-zinc-500">
+            Réponses marquées 👎. Pour en faire une question de test, l’ajouter puis corriger le SQL attendu (c’est celui
+            de Tally, jugé faux) et enregistrer : Tally s’en sert ensuite d’exemple.
+          </p>
+          {reported.map((item) => {
+            const drop = () => void api.dismissReported(id, item.turn_id).then(() => setReported((all) => all.filter((x) => x.turn_id !== item.turn_id)));
+            return (
+              <div key={item.turn_id} className="rounded-lg border border-amber-200 bg-amber-50/60 px-4 py-3 text-[13px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mr-auto font-medium text-zinc-900">{item.question}</span>
+                  <span className="text-[12px] text-zinc-500">{item.username || "—"}, {when(item.created_at)}</span>
+                  {items.some((i) => i.question === item.question)
+                    ? <span className="text-[12px] text-emerald-800">dans les questions de test{dirty ? " (à enregistrer)" : ""}</span>
+                    : <button type="button" className={BUTTON} onClick={() =>
+                        setItems([...items, { id: nextId(items), category: "general", question: item.question, gold_sql: item.sql,
+                          notes: `Signalée par ${item.username || "un utilisateur"}${item.comment ? ` : ${item.comment}` : ""}` }])
+                      }>Ajouter aux questions de test</button>}
+                  <button type="button" onClick={drop} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-white">Écarter</button>
+                </div>
+                {item.comment && <p className="mt-1 text-amber-900">« {item.comment} »</p>}
+                <p className="mt-1 text-zinc-600">Réponse donnée : {item.answer || "—"}</p>
+                {item.sql && <pre className="mt-1.5 overflow-x-auto rounded bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-700">{item.sql}</pre>}
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       <section className="space-y-2">
         <div className="flex flex-wrap items-center gap-2">

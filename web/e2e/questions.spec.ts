@@ -72,3 +72,22 @@ test("a question is stopped, and so is a follow-up still waiting", async ({ page
   await expect(page.getByText("Question arrêtée : rien n’a été enregistré.")).toHaveCount(2, { timeout: 30_000 });
   await expect(page.getByRole("link", { name: /Demander/ })).not.toContainText(/\d/);
 });
+
+test("an answer is downloaded, rated wrong, and reaches the administrators' list", async ({ page }) => {
+  await ask(page, HERO);
+  await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /Télécharger/ }).click()]);
+  expect(download.suggestedFilename()).toMatch(/^what-was-net-revenue.*\.csv$/);
+  const csv = (await (await download.createReadStream()).toArray()).join("");
+  expect(csv.trim().split("\r\n")).toHaveLength(6); // header + 5 regions
+  await page.getByRole("button", { name: "👎" }).click();
+  await page.getByPlaceholder("Qu’est-ce qui ne va pas ? (facultatif)").fill("il manque les remboursements");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByText("signalée à l’administrateur, merci")).toBeVisible();
+  const base = await page.getByLabel("Base interrogée").inputValue();
+  await page.goto(`/bases/${base}/evaluation`);
+  await expect(page.getByText("Réponses signalées par les utilisateurs (1)")).toBeVisible();
+  await expect(page.getByText("« il manque les remboursements »")).toBeVisible();
+  await page.getByRole("button", { name: "Ajouter aux questions de test" }).click();
+  await expect(page.getByText("dans les questions de test (à enregistrer)")).toBeVisible();
+});

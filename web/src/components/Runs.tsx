@@ -45,6 +45,25 @@ export function useRuns(): RunsValue {
 }
 
 const waitStep = (title: string): Step => ({ kind: "queue", title, detail: {}, ms: 0 });
+/** While the tab is hidden, finished answers count in its title ("(2) Tally") and, if allowed, as a notification. */
+const unread = { count: 0, title: "" };
+function announce(question: string, ok: boolean) {
+  if (typeof document === "undefined" || !document.hidden) return;
+  if (unread.count === 0) unread.title = document.title;
+  unread.count += 1;
+  document.title = `(${unread.count}) ${unread.title}`;
+  if ("Notification" in window && Notification.permission === "granted")
+    new Notification(ok ? "Réponse prête" : "Question terminée sans réponse", { body: question, tag: "tally" });
+}
+function seen() {
+  if (document.hidden || unread.count === 0) return;
+  document.title = unread.title;
+  unread.count = 0;
+}
+function askToNotify() {
+  if ("Notification" in window && Notification.permission === "default") void Notification.requestPermission();
+}
+
 const newKey = () => `new-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 function readWaiting(): Waiting[] {
@@ -118,6 +137,7 @@ export function Runs({ children }: { children: ReactNode }) {
   const finish = useCallback(
     (key: string, id: string, result: AgentResult) => {
       conversationIds.current[key] = result.conversation_id;
+      announce(result.question, result.status !== "error");
       patchTurn(key, id, (turn) => ({ ...turn, result }));
       patchThread(key, (t) => ({ ...t, conversationId: result.conversation_id }));
     },
@@ -169,6 +189,11 @@ export function Runs({ children }: { children: ReactNode }) {
     },
     [acquire, chain, fail, finish, onStep, patchThread, patchTurn, release],
   );
+
+  useEffect(() => {
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
 
   // Once per page: put back the questions the server is still answering, then those that waited here.
   const restored = useRef(false);
@@ -238,7 +263,7 @@ export function Runs({ children }: { children: ReactNode }) {
         key,
         connection,
         conversationId,
-        turns: conversation.turns.map((t) => ({ id: t.id, question: t.question, steps: [], result: storedResult(conversationId, t), error: null })),
+        turns: conversation.turns.map((t) => ({ id: t.id, question: t.question, steps: [], result: storedResult(conversationId, t), error: null, feedback: conversation.feedback?.[t.id] })),
       });
       select(key);
     },
@@ -247,6 +272,7 @@ export function Runs({ children }: { children: ReactNode }) {
 
   const send = useCallback(
     (body: Omit<AskBody, "conversation_id">, shown: string) => {
+      askToNotify(); // the browser asks once, on the first question
       const key = current || newKey();
       const turnId = `${Date.now()}-${Math.random()}`;
       const turn = { id: turnId, question: shown, steps: [], result: null, error: null };

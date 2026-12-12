@@ -2,7 +2,9 @@
 
 Who is asking comes from `acting_as()` (set by the API around each call): everyone sees only their own conversations;
 the audit log shows an administrator every question, a user only theirs. Saved questions are shared per database.
-Turns keep a short result preview (for follow-up questions), like the PostgreSQL store does.
+Turns keep a short result preview (for follow-up questions), like the PostgreSQL store does. A user rates the
+answers of their own turns (👍 / 👎, with a word); the administrators see the 👎 of every user, to turn them into test
+questions.
 """
 
 from __future__ import annotations
@@ -51,6 +53,15 @@ CREATE TABLE IF NOT EXISTS saved_questions (
     category       TEXT NOT NULL DEFAULT '',
     UNIQUE (connection_id, question)
 );
+CREATE TABLE IF NOT EXISTS feedback (
+    turn_id        TEXT PRIMARY KEY REFERENCES turns (id) ON DELETE CASCADE,
+    connection_id  TEXT NOT NULL,
+    username       TEXT NOT NULL DEFAULT '',
+    rating         INTEGER NOT NULL CHECK (rating IN (-1, 1)),
+    comment        TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS feedback_connection_idx ON feedback (connection_id, rating, created_at);
 """
 
 
@@ -207,6 +218,80 @@ class SqliteStore:
         with self.appdb.connect() as conn:
             conn.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
         return True
+
+    # ---- feedback ------------------------------------------------------------------------------------------------
+    def rate(self, turn_id: str, rating: int, comment: str = "") -> bool:
+        """Rate the answer of one of the current user's turns.
+
+        Args:
+            turn_id: The turn.
+            rating: 1 (right), -1 (wrong) or 0 (no rating any more).
+            comment: What was wrong, in the user's words.
+
+        Returns:
+            False for a turn the user does not own.
+        """
+        actor = _ACTOR.get()
+        with self.appdb.connect() as conn:
+            owned = conn.execute(
+                "SELECT 1 FROM turns t JOIN conversations c ON c.id = t.conversation_id"
+                " WHERE t.id = ? AND c.connection_id = ? AND c.username = ?",
+                (turn_id, self.connection_id, actor.username),
+            ).fetchone()
+            if owned is None:
+                return False
+            if rating == 0:
+                conn.execute("DELETE FROM feedback WHERE turn_id = ?", (turn_id,))
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO feedback (turn_id, connection_id, username, rating, comment, created_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (turn_id, self.connection_id, actor.username, rating, comment.strip()[:1000], _now()),
+                )
+        return True
+
+    def ratings(self, conversation_id: str) -> dict[str, dict[str, Any]]:
+        """The current user's ratings in one of their conversations, by turn."""
+        if not self.owns(conversation_id):
+            return {}
+        with self.appdb.connect() as conn:
+            rows = conn.execute(
+                "SELECT f.turn_id, f.rating, f.comment FROM feedback f JOIN turns t ON t.id = f.turn_id"
+                " WHERE t.conversation_id = ?",
+                (conversation_id,),
+            ).fetchall()
+        return {r["turn_id"]: {"rating": r["rating"], "comment": r["comment"]} for r in rows}
+
+    def reported(self, limit: int = 100) -> list[dict[str, Any]]:
+        """Answers rated wrong on this database, by every user, newest first (for the administrators).
+
+        Returns:
+            Turn id, who, when, their comment, and the question, SQL and answer they rated.
+        """
+        with self.appdb.connect() as conn:
+            rows = conn.execute(
+                "SELECT f.turn_id, f.username, f.comment, f.created_at, t.record FROM feedback f"
+                " JOIN turns t ON t.id = f.turn_id WHERE f.connection_id = ? AND f.rating = -1"
+                " ORDER BY f.created_at DESC LIMIT ?",
+                (self.connection_id, limit),
+            ).fetchall()
+        reported = []
+        for row in rows:
+            record = json.loads(row["record"])
+            reported.append({
+                "turn_id": row["turn_id"], "username": row["username"], "comment": row["comment"],
+                "created_at": row["created_at"], "question": record.get("question", ""), "sql": record.get("sql", ""),
+                "answer": record.get("answer", ""),
+            })  # fmt: skip
+        return reported
+
+    def dismiss(self, turn_id: str) -> bool:
+        """Remove a rating from the administrators' list (handled)."""
+        with self.appdb.connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM feedback WHERE turn_id = ? AND connection_id = ?", (turn_id, self.connection_id)
+            )
+        return cursor.rowcount > 0
 
     # ---- audit ---------------------------------------------------------------------------------------------------
     def audit(self, record: AuditRecord) -> None:

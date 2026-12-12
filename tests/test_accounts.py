@@ -272,3 +272,29 @@ def test_history_list_rename_delete_and_generated_title(appdb: AppDatabase) -> N
             agent.llm = model(bad)
             Agent._name_conversation(agent, AgentResult(conversation_id=old, question="CA par mois"))  # type: ignore[arg-type]
             assert store.conversations()[0]["title"] == "Ventes mensuelles"
+
+
+def test_users_rate_their_own_answers_and_admins_see_the_wrong_ones(appdb: AppDatabase) -> None:
+    store = SqliteStore(appdb, "ventes")
+    with acting_as(Actor("ana")):
+        cid = store.new_conversation()
+        turn = TurnRecord(conversation_id=cid, question="CA par mois", status="answered", sql="SELECT 1", answer="12")
+        store.add_turn(turn)
+        assert store.rate(turn.id, -1, " il manque mars ")
+        assert store.ratings(cid) == {turn.id: {"rating": -1, "comment": "il manque mars"}}
+    with acting_as(Actor("bob")):
+        assert not store.rate(turn.id, 1)  # not his answer
+        assert store.ratings(cid) == {}
+    reported = SqliteStore(appdb, "ventes").reported()
+    assert [(r["username"], r["question"], r["sql"], r["comment"]) for r in reported] == [
+        ("ana", "CA par mois", "SELECT 1", "il manque mars")
+    ]
+    assert SqliteStore(appdb, "rh").reported() == []
+    with acting_as(Actor("ana")):
+        assert store.rate(turn.id, 1) and store.reported() == []  # changed her mind: right after all
+        assert store.rate(turn.id, -1)
+    assert store.dismiss(turn.id) and store.reported() == [] and not store.dismiss(turn.id)
+    with acting_as(Actor("ana")):
+        store.rate(turn.id, -1)
+        assert store.delete_conversation(cid)
+    assert store.reported() == []  # gone with the conversation

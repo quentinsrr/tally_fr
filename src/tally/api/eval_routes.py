@@ -12,6 +12,7 @@ from tally.api.auth import Admin
 from tally.eval.benchmark import BenchmarkItem, check_items
 from tally.eval.runner import gold_cache
 from tally.workspace.evaluations import eval_services
+from tally.workspace.history import SqliteStore
 from tally.workspace.registry import Workspace
 
 
@@ -51,6 +52,18 @@ def eval_routes() -> APIRouter:
         The router.
     """
     router = APIRouter(prefix="/api/connections/{connection_id}/eval", tags=["evaluation"])
+
+    @router.get("/reported")
+    def reported(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
+        """Answers the users rated wrong (👎), to turn into test questions."""
+        workspace = _workspace(request, connection_id)
+        return {"reported": SqliteStore(workspace.appdb, connection_id).reported()}
+
+    @router.delete("/reported/{turn_id}", status_code=204)
+    def dismiss(request: Request, admin: Admin, connection_id: str, turn_id: str) -> None:
+        workspace = _workspace(request, connection_id)
+        if not SqliteStore(workspace.appdb, connection_id).dismiss(turn_id):
+            raise HTTPException(404, "not in the list")
 
     @router.get("/items")
     def get_items(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
