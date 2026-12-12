@@ -61,3 +61,14 @@ test("a follow-up waits for the previous question of its conversation", async ({
   await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("span", { hasText: /^\d+ lignes$/ })).toHaveCount(2, { timeout: 30_000 });
 });
+
+test("a question is stopped, and so is a follow-up still waiting", async ({ page }) => {
+  await ask(page, HERO);
+  await ask(page, "Now by month");
+  const stop = page.getByRole("button", { name: "■ Arrêter" });
+  await expect(stop).toHaveCount(2);
+  await stop.last().click(); // the follow-up, not sent yet
+  await stop.first().click(); // the question running on the server
+  await expect(page.getByText("Question arrêtée : rien n’a été enregistré.")).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.getByRole("link", { name: /Demander/ })).not.toContainText(/\d/);
+});

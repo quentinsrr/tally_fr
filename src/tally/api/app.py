@@ -27,6 +27,7 @@ from tally.api.evaluation import load_results
 from tally.api.runs import MAX_RUNNING_PER_USER, Run, Runs
 from tally.api.settings_routes import settings_routes
 from tally.config import Settings, get_settings
+from tally.llm.gpu_queue import Cancelled, stoppable
 from tally.logging_config import configure_logging, get_logger
 from tally.services import Services, build_services
 from tally.sql.expand import expand_views
@@ -233,8 +234,16 @@ def create_app(
 
         def work() -> None:
             try:
-                svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification,
-                              emit=lambda event, data: runs.emit(run, event, data), sql_only=body.sql_only)  # fmt: skip
+
+                def emit(event: str, data: Any) -> None:
+                    runs.emit(run, event, data)
+
+                with stoppable(run.stop):
+                    svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification,
+                                  emit=emit, sql_only=body.sql_only)  # fmt: skip
+            except Cancelled:
+                log.info("ask.cancelled", run=run.id)
+                runs.emit(run, "error", {"error": "cancelled"})
             except Exception as exc:  # report, never hang the stream
                 log.exception("ask.failed")
                 runs.emit(run, "error", {"error": type(exc).__name__})
@@ -279,6 +288,13 @@ def create_app(
     def my_runs(user: CurrentUser) -> list[dict[str, Any]]:
         """The asker's questions running or just finished, to put back on a reloaded page."""
         return runs.mine(owner(user))
+
+    @app.post("/api/runs/{run_id}/cancel")
+    def cancel_run(run_id: str, user: CurrentUser) -> dict[str, bool]:
+        """Stop one of the asker's questions: it leaves the model queue, or ends at its next step."""
+        if not runs.cancel(run_id, owner(user)):
+            raise HTTPException(404, "no such question running")
+        return {"stopping": True}
 
     @app.get("/api/runs/{run_id}/stream")
     def run_stream(run_id: str, user: CurrentUser) -> StreamingResponse:

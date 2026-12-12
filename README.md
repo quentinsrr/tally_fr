@@ -55,8 +55,9 @@ est visible des administrateurs.
 ## Démarrer
 
 **Sur un serveur** (Ubuntu/Debian, avec ou sans cartes NVIDIA) : `./installer.sh prerequis`, puis
-`./installer.sh serveur --systemd`, avec `--vllm` sur des cartes NVIDIA récentes. Le script fait tout et liste ce
-qui reste à faire : voir [docs/deploiement.md](docs/deploiement.md).
+`./installer.sh serveur --systemd --https NOM`, avec `--vllm` sur des cartes NVIDIA récentes. Le script fait tout
+(HTTPS et sauvegarde de chaque nuit compris) et liste ce qui reste à faire ; `./installer.sh mettre-a-jour` pour les
+versions suivantes. Voir [docs/deploiement.md](docs/deploiement.md).
 
 **Sur un poste, à la main :**
 

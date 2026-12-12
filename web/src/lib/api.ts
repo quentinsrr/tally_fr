@@ -468,6 +468,11 @@ export async function askStream(
 }
 
 /** Follow a question already running on the server (after a reload): its steps so far, then the rest. */
+/** Stop one of my questions: it leaves the model queue, or ends at its next step (its stream ends on "cancelled"). */
+export async function cancelRun(id: string): Promise<void> {
+  await fetch(`${API_URL}/api/runs/${id}/cancel`, { method: "POST", credentials: "include", headers: headers() });
+}
+
 export async function followRun(id: string, onStep: (step: Step) => void): Promise<AgentResult> {
   const res = await fetch(`${API_URL}/api/runs/${id}/stream`, { credentials: "include", headers: headers() });
   return readStream(res, onStep);

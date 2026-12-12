@@ -62,6 +62,11 @@ OUT_OF_MEMORY_SIGNS = (
 
 PositionListener = Callable[[int], None]
 _listener: ContextVar[PositionListener | None] = ContextVar("gpu_queue_listener", default=None)
+_stop: ContextVar[threading.Event | None] = ContextVar("gpu_queue_stop", default=None)
+
+
+class Cancelled(Exception):  # noqa: N818 - reads as the state of the question
+    """The asker stopped the question: it leaves the queue, or ends at its next step."""
 
 
 class GpuQueueBusyError(LLMError):
@@ -220,7 +225,7 @@ class GpuQueue:
             GpuQueueFullError: ``max_waiting`` requests already wait.
             GpuWaitTimeoutError: No slot was freed in ``max_wait_seconds``.
         """
-        listener = _listener.get()
+        listener, stop = _listener.get(), _stop.get()
         with self._condition:
             call = GpuCall(id=next(self._ids), model=model, candidates=list(hosts))
             self.hosts.extend(h for h in hosts if h not in self.hosts)
@@ -242,7 +247,9 @@ class GpuQueue:
                         call.status = TIMEOUT
                         call.error = f"no slot freed in {self.max_wait_seconds:.0f} s (TALLY_GPU_MAX_WAIT_SECONDS)"
                         raise GpuWaitTimeoutError(f"the model is saturated: {call.error}")
-                    self._condition.wait(remaining)
+                    if stop is not None and stop.is_set():
+                        raise Cancelled("stopped while waiting for the model")
+                    self._condition.wait(remaining if stop is None else min(remaining, 0.5))
             except BaseException as exc:  # dropped or interrupted: never block the next ones
                 self._waiting.remove(call)
                 if call.status == WAITING:
@@ -302,6 +309,23 @@ def gpu_queue() -> GpuQueue:
             if _queue is None:
                 _queue = GpuQueue()
     return _queue
+
+
+@contextmanager
+def stoppable(stop: threading.Event) -> Iterator[None]:
+    """Leave the queue when ``stop`` is set, for the calls made inside the block (:class:`Cancelled`).
+
+    Args:
+        stop: Set by the asker to stop the question.
+
+    Yields:
+        Nothing.
+    """
+    token = _stop.set(stop)
+    try:
+        yield
+    finally:
+        _stop.reset(token)
 
 
 @contextmanager

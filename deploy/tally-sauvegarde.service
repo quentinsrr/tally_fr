@@ -1,0 +1,14 @@
+# Sauvegarde de la base de l'application (comptes, conversations, bases déclarées), lancée chaque nuit par
+# tally-sauvegarde.timer. Copie datée dans instance/backups ; les 30 dernières sont gardées.
+#
+# Installé par ./installer.sh serveur --systemd (copie adaptée : deploy/tally-sauvegarde.local.service).
+# À la demande : sudo systemctl start tally-sauvegarde ; dernières : ./tally.sh restaurer (sans argument, les liste)
+
+[Unit]
+Description=Sauvegarde de la base de l'application Tally
+
+[Service]
+Type=oneshot
+User=tally
+WorkingDirectory=/srv/tally
+ExecStart=/srv/tally/tally.sh sauvegarder

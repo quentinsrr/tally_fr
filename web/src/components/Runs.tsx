@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { api, askStream, followRun, storedResult, type AgentResult, type AskBody, type Step } from "@/lib/api";
+import { api, askStream, cancelRun, followRun, storedResult, type AgentResult, type AskBody, type Step } from "@/lib/api";
 import { useSession } from "./Session";
 import type { Turn } from "./TurnView";
 
@@ -32,6 +32,7 @@ type RunsValue = {
   open: (conversationId: string) => Promise<void>;
   send: (body: Omit<AskBody, "conversation_id">, shown: string) => void;
   forget: (conversationId: string) => void;
+  stop: (key: string, turnId: string) => void;
   onFinished: (listener: () => void) => () => void;
 };
 
@@ -64,6 +65,7 @@ export function Runs({ children }: { children: ReactNode }) {
   const streams = useRef({ active: 0, waiting: [] as (() => void)[] });
   const waiting = useRef<Waiting[]>([]);
   const listeners = useRef(new Set<() => void>());
+  const stopped = useRef(new Set<string>()); // turns stopped before they were sent
 
   const patchThread = useCallback((key: string, fn: (t: Thread) => Thread) => {
     setThreads((all) => (all[key] ? { ...all, [key]: fn(all[key]) } : all));
@@ -138,17 +140,25 @@ export function Runs({ children }: { children: ReactNode }) {
       saveWaiting();
       const { key, turnId: id } = item;
       const queued = chain(key, async () => {
+        const drop = () => {
+          waiting.current = waiting.current.filter((w) => w.turnId !== id);
+          saveWaiting();
+        };
+        if (stopped.current.has(id)) return drop();
         await acquire(() => patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, waitStep("En attente : d’autres questions sont en cours")] })));
-        waiting.current = waiting.current.filter((w) => w.turnId !== id);
-        saveWaiting();
+        drop();
+        if (stopped.current.has(id)) return release();
         try {
           const body = { ...item.body, conversation_id: conversationIds.current[key] ?? null, thread: key };
           // The server names the conversation at once: the tab joins it in the history while the question runs.
-          const started = (run: { conversation_id: string | null }) => {
+          const started = (run: { id: string; conversation_id: string | null }) => {
+            if (stopped.current.has(id)) void cancelRun(run.id); // stopped while it was being sent
+            patchTurn(key, id, (turn) => ({ ...turn, runId: run.id }));
             conversationIds.current[key] = run.conversation_id;
             patchThread(key, (t) => ({ ...t, conversationId: run.conversation_id }));
           };
-          finish(key, id, await askStream(body, onStep(key, id), item.connection, started));
+          const result = await askStream(body, onStep(key, id), item.connection, started);
+          if (!stopped.current.has(id)) finish(key, id, result);
         } catch (error) {
           fail(key, id, error);
         } finally {
@@ -189,7 +199,7 @@ export function Runs({ children }: { children: ReactNode }) {
           key,
           connection: first.connection,
           conversationId: first.conversation_id,
-          turns: [...earlier, ...list.map((r) => ({ id: r.id, question: r.question, steps: [], result: null, error: null }))],
+          turns: [...earlier, ...list.map((r) => ({ id: r.id, runId: r.id, question: r.question, steps: [], result: null, error: null }))],
         });
         for (const run of list) {
           chain(key, async () => {
@@ -264,6 +274,17 @@ export function Runs({ children }: { children: ReactNode }) {
     [current, startNew, threads],
   );
 
+  const stop = useCallback(
+    (key: string, turnId: string) => {
+      const turn = threads[key]?.turns.find((t) => t.id === turnId);
+      if (!turn || turn.result || turn.error) return;
+      if (turn.runId) return void cancelRun(turn.runId); // its stream ends on "cancelled"
+      stopped.current.add(turnId); // not sent yet: it is skipped when its turn comes
+      patchTurn(key, turnId, (t) => ({ ...t, error: "cancelled" }));
+    },
+    [patchTurn, threads],
+  );
+
   const onFinished = useCallback((listener: () => void) => {
     listeners.current.add(listener);
     return () => void listeners.current.delete(listener);
@@ -281,8 +302,9 @@ export function Runs({ children }: { children: ReactNode }) {
       open,
       send,
       forget,
+      stop,
       onFinished,
     };
-  }, [threads, connection, current, pendingByThread, select, startNew, open, send, forget, onFinished]);
+  }, [threads, connection, current, pendingByThread, select, startNew, open, send, forget, stop, onFinished]);
   return <RunsContext.Provider value={value}>{children}</RunsContext.Provider>;
 }

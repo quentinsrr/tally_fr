@@ -21,6 +21,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from tally.llm.gpu_queue import Cancelled
+
 if TYPE_CHECKING:
     from tally.workspace.appdb import AppDatabase
 
@@ -59,6 +61,8 @@ class Run:
     done: bool = False
     started: float = field(default_factory=time.time)
     finished: float | None = None
+    stop: threading.Event = field(default_factory=threading.Event)
+    """Set by the asker: the question leaves the model queue, or ends at its next step."""
 
     def summary(self) -> dict[str, Any]:
         """Return the run without its events, for the list."""
@@ -70,6 +74,7 @@ class Run:
             "conversation_id": self.conversation_id,
             "done": self.done,
             "started": self.started,
+            "stopping": self.stop.is_set() and not self.done,
         }
 
 
@@ -161,6 +166,8 @@ class Runs:
             event: ``step``, ``done`` or ``error``.
             data: The event's payload.
         """
+        if event == "step" and run.stop.is_set():
+            raise Cancelled("stopped by the asker")
         with self._lock:
             run.events.append((event, data))
             ended = event in ("done", "error")
@@ -168,6 +175,23 @@ class Runs:
                 run.done, run.finished = True, time.time()
         if ended:
             self.drop(run.id)
+
+    def cancel(self, run_id: str, owner: str) -> bool:
+        """Stop one of the asker's questions (it is not asked again after a restart).
+
+        Args:
+            run_id: The question.
+            owner: Who asks.
+
+        Returns:
+            Whether the question was found running.
+        """
+        run = self.get(run_id, owner)
+        if run is None or run.done:
+            return False
+        run.stop.set()
+        self.drop(run_id)
+        return True
 
     def mine(self, owner: str) -> list[dict[str, Any]]:
         """Return the asker's questions, oldest first.

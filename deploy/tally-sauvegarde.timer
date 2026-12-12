@@ -1,0 +1,13 @@
+# Lance tally-sauvegarde.service chaque nuit vers 2 h (et au démarrage suivant si le serveur était éteint).
+# Prochaine : systemctl list-timers tally-sauvegarde
+
+[Unit]
+Description=Sauvegarde de Tally chaque nuit
+
+[Timer]
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

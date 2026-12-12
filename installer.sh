@@ -5,12 +5,17 @@
 #   ./installer.sh serveur     environnement Python, interface web, .env, modèle (vLLM ou Ollama selon les cartes),
 #                              service systemd ; prêt à servir
 #   ./installer.sh verifier    contrôle seul : ne modifie rien
+#   ./installer.sh mettre-a-jour   git pull, puis « serveur » (dépendances, interface, services redémarrés) ;
+#                              .env et les données ne sont pas touchés
 #
 # Options :
 #   --vllm           (serveur) installe vLLM et son service (cartes NVIDIA de capacité 7.5 ou plus, sudo)
 #   --ollama         (serveur) modèle servi par Ollama, même avec des cartes NVIDIA
 #   --modele NOM     modèle (défaut : Qwen2.5-Coder 14B, version adaptée à la mémoire des cartes)
-#   --systemd        (serveur) installe et démarre le service tally (sudo)
+#   --systemd        (serveur) installe et démarre le service tally et la sauvegarde de chaque nuit (sudo)
+#   --https NOM      (serveur) Caddy en HTTPS devant Tally pour le nom NOM (sudo) : certificat obtenu seul si le nom
+#                    est public (DNS, ports 80 et 443 ouverts)
+#   --certificat CRT CLE   (avec --https) certificat de l'établissement, pour un réseau interne
 #   --sans-modeles   ne télécharge aucun modèle
 #   -h, --help       cette aide
 #
@@ -30,8 +35,9 @@ VERSION_OLLAMA="0.40.21"
 VLLM_ENV="/opt/tally-vllm"
 PORT_VLLM=8001
 
-MODE="" MODELE="" VLLM=0 OLLAMA_FORCE=0 SYSTEMD=0 SANS_MODELES=0
+MODE="" MODELE="" VLLM=0 OLLAMA_FORCE=0 SYSTEMD=0 SANS_MODELES=0 NOM_HTTPS="" CERTIFICAT="" CLE_CERTIFICAT=""
 ALERTES=()
+ARGUMENTS=("$@")
 
 # ---------------------------------------------------------------- affichage
 if [ -t 1 ]; then V=$'\e[32m' O=$'\e[33m' R=$'\e[31m' G=$'\e[1m' N=$'\e[0m'; else V="" O="" R="" G="" N=""; fi
@@ -49,20 +55,39 @@ SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"
 # ---------------------------------------------------------------- arguments
 while [ $# -gt 0 ]; do
     case "$1" in
-        prerequis|serveur|verifier) MODE="$1" ;;
+        prerequis|serveur|verifier|mettre-a-jour) MODE="$1" ;;
         --vllm) VLLM=1 ;;
         --ollama) OLLAMA_FORCE=1 ;;
         --modele) MODELE="${2:?--modele demande un nom}"; shift ;;
         --systemd) SYSTEMD=1 ;;
         --sans-modeles) SANS_MODELES=1 ;;
+        --https) NOM_HTTPS="${2:?--https demande le nom du serveur}"; shift ;;
+        --certificat) CERTIFICAT="${2:?--certificat CRT CLE}"; CLE_CERTIFICAT="${3:?--certificat CRT CLE}"; shift 2 ;;
         -h|--help) aide ;;
         *) echo "Option inconnue : $1 (voir --help)" >&2; exit 2 ;;
     esac
     shift
 done
-[ -n "$MODE" ] || { echo "Préciser « prerequis », « serveur » ou « verifier » (voir --help)." >&2; exit 2; }
+[ -n "$MODE" ] || { echo "Préciser « prerequis », « serveur », « verifier » ou « mettre-a-jour » (voir --help)." >&2; exit 2; }
+[ -n "$CERTIFICAT" ] && [ -z "$NOM_HTTPS" ] && { echo "--certificat va avec --https NOM." >&2; exit 2; }
 [ "$VLLM" = 1 ] && [ "$OLLAMA_FORCE" = 1 ] && { echo "--vllm et --ollama s'excluent." >&2; exit 2; }
 printf '\n--- %s : installer.sh %s\n' "$(date '+%F %T')" "$MODE" >>"$JOURNAL"
+
+# ---------------------------------------------------------------- mise à jour : le code, puis comme « serveur »
+if [ "$MODE" = mettre-a-jour ]; then
+    etape "0. Code"
+    [ -z "$(git status --porcelain --untracked-files=no)" ] \
+        || echec "Fichiers suivis modifiés sur ce serveur (git status) : les mettre de côté (git stash) avant la mise à jour"
+    avant="$(git rev-parse --short HEAD)"
+    git pull --ff-only >>"$JOURNAL" 2>&1 || echec "git pull a échoué (réseau, ou historique divergent : voir le journal)"
+    apres="$(git rev-parse --short HEAD)"
+    [ "$avant" = "$apres" ] && ok "Code déjà à jour ($apres)" || ok "Code mis à jour : $avant → $apres"
+    # La suite relit le script tel qu'il vient d'être mis à jour.
+    options=(serveur)
+    for a in "${ARGUMENTS[@]}"; do [ "$a" = mettre-a-jour ] || options+=("$a"); done
+    [ -f /etc/systemd/system/tally.service ] && [ "$SYSTEMD" = 0 ] && options+=(--systemd)
+    exec "$0" "${options[@]}"
+fi
 
 # ---------------------------------------------------------------- 0. prérequis (sudo)
 installer_prerequis() {
@@ -233,7 +258,7 @@ preparer_env() {
     [ "$(reglage TALLY_MODE)" = production ] && ok "Mode production (interface compilée)" \
         || alerte "TALLY_MODE=production absent du .env : interface en mode développement, plus lente"
     [ "$(reglage TALLY_COOKIE_SECURE)" = true ] && ok "Cookie de session réservé à HTTPS" \
-        || alerte "Mettre TALLY_COOKIE_SECURE=true dès que le serveur est servi en HTTPS (deploy/Caddyfile, docs/deploiement.md § 4)"
+        || [ -n "$NOM_HTTPS" ] || alerte "Mettre TALLY_COOKIE_SECURE=true dès que le serveur est servi en HTTPS (deploy/Caddyfile, docs/deploiement.md § 4)"
 }
 
 # Clé de l'API de vLLM : celle du service s'il est installé, sinon une nouvelle.
@@ -320,10 +345,13 @@ preparer_ollama() {
 
 # ---------------------------------------------------------------- 5. Service de Tally
 preparer_service() {
-    local unite="deploy/tally.local.service"
+    local unite="deploy/tally.local.service" sauvegarde="deploy/tally-sauvegarde.local.service"
     sed -e "s|^User=.*|User=$(id -un)|" -e "s|/srv/tally|$RACINE|g" deploy/tally.service >"$unite"
+    sed -e "s|^User=.*|User=$(id -un)|" -e "s|/srv/tally|$RACINE|g" deploy/tally-sauvegarde.service >"$sauvegarde"
     if [ "$MODE" = verifier ]; then
         systemctl is-active --quiet tally 2>/dev/null && ok "Service tally actif" || alerte "Service tally inactif : ./installer.sh serveur --systemd"
+        systemctl is-active --quiet tally-sauvegarde.timer 2>/dev/null && ok "Sauvegarde chaque nuit (systemctl list-timers tally-sauvegarde)" \
+            || alerte "Pas de sauvegarde automatique : ./installer.sh serveur --systemd"
         return
     fi
     ok "Service adapté à cette machine : $unite"
@@ -334,9 +362,63 @@ preparer_service() {
             && $SUDO systemctl start tally \
             || echec "Démarrage du service tally échoué (./tally.sh journaux)"
         ok "Service tally installé et démarré"
+        $SUDO install -m 644 "$sauvegarde" /etc/systemd/system/tally-sauvegarde.service \
+            && $SUDO install -m 644 deploy/tally-sauvegarde.timer /etc/systemd/system/tally-sauvegarde.timer \
+            && $SUDO systemctl daemon-reload && $SUDO systemctl enable --now tally-sauvegarde.timer >>"$JOURNAL" 2>&1 \
+            && ok "Sauvegarde chaque nuit vers 2 h, 30 gardées dans instance/backups (à recopier ailleurs : docs/deploiement.md § 6)" \
+            || alerte "Sauvegarde automatique non installée (voir $JOURNAL)"
     elif ! systemctl is-active --quiet tally 2>/dev/null; then
         alerte "Tally pas encore en service : relancer avec --systemd (sudo), ou ./tally.sh demarrer"
     fi
+}
+
+# ---------------------------------------------------------------- 6. HTTPS (Caddy)
+preparer_https() {
+    if [ "$MODE" = verifier ] || [ -z "$NOM_HTTPS" ]; then
+        if systemctl is-active --quiet caddy 2>/dev/null && grep -q 'reverse_proxy @api 127.0.0.1:8000' /etc/caddy/Caddyfile 2>/dev/null; then
+            ok "Caddy actif devant Tally : https://$(awk '/^[^#[:space:]].*\{$/ {print $1; exit}' /etc/caddy/Caddyfile)"
+        else
+            alerte "Pas de HTTPS : Tally n'est joignable que depuis ce serveur. ./installer.sh serveur --https NOM (docs/deploiement.md § 4)"
+        fi
+        return
+    fi
+    case "$NOM_HTTPS" in *[!A-Za-z0-9.-]*|"") echec "--https : nom de serveur invalide ($NOM_HTTPS)" ;; esac
+    if [ -n "$CERTIFICAT" ]; then
+        [ -r "$CERTIFICAT" ] || echec "--certificat : certificat illisible ($CERTIFICAT)"
+        $SUDO test -r "$CLE_CERTIFICAT" || echec "--certificat : clé introuvable ($CLE_CERTIFICAT)"
+    fi
+    if ! existe caddy; then
+        info "Installation de Caddy (paquet du système)…"
+        DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y -qq caddy >>"$JOURNAL" 2>&1 \
+            || echec "Installation de Caddy échouée (apt-get install caddy ; sinon https://caddyserver.com/docs/install)"
+    fi
+    ok "Caddy $(caddy version 2>/dev/null | awk '{print $1}')"
+    local fichier="deploy/Caddyfile.local"
+    sed "s|^tally.example.org {|$NOM_HTTPS {|" deploy/Caddyfile >"$fichier"
+    if [ -n "$CERTIFICAT" ]; then
+        sed -i "s|^$NOM_HTTPS {|$NOM_HTTPS {\n\ttls $CERTIFICAT $CLE_CERTIFICAT|" "$fichier"
+        $SUDO chgrp caddy "$CLE_CERTIFICAT" 2>/dev/null && $SUDO chmod 640 "$CLE_CERTIFICAT" 2>/dev/null || true
+    fi
+    caddy validate --adapter caddyfile --config "$fichier" >>"$JOURNAL" 2>&1 || echec "Caddyfile refusé par caddy validate (voir $JOURNAL)"
+    if [ -f /etc/caddy/Caddyfile ] && ! cmp -s "$fichier" /etc/caddy/Caddyfile && ! grep -q 'reverse_proxy @api 127.0.0.1:8000' /etc/caddy/Caddyfile; then
+        $SUDO cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.avant-tally" && info "Ancien Caddyfile gardé : /etc/caddy/Caddyfile.avant-tally"
+    fi
+    $SUDO install -m 644 "$fichier" /etc/caddy/Caddyfile \
+        && $SUDO systemctl enable caddy >>"$JOURNAL" 2>&1 \
+        && { $SUDO systemctl reload caddy >>"$JOURNAL" 2>&1 || $SUDO systemctl restart caddy >>"$JOURNAL" 2>&1; } \
+        || echec "Caddy n'a pas pris la configuration (journalctl -u caddy)"
+    ok "Caddy sert https://$NOM_HTTPS$([ -n "$CERTIFICAT" ] && echo " avec le certificat de l'établissement")"
+    if [ "$(reglage TALLY_COOKIE_SECURE)" != true ]; then
+        # Seule ligne du .env que le script change : le cookie de session ne part plus qu'en HTTPS.
+        if grep -qE '^TALLY_COOKIE_SECURE=' .env; then sed -i -E 's/^TALLY_COOKIE_SECURE=.*/TALLY_COOKIE_SECURE=true/' .env
+        else echo "TALLY_COOKIE_SECURE=true" >>.env; fi
+        ok "TALLY_COOKIE_SECURE=true dans .env : se connecter par https://$NOM_HTTPS (plus par http://127.0.0.1:3000)"
+        if systemctl is-active --quiet tally 2>/dev/null; then
+            $SUDO systemctl restart tally >>"$JOURNAL" 2>&1 || alerte "Redémarrer Tally : sudo systemctl restart tally"
+        else alerte "Redémarrer Tally pour le cookie HTTPS : ./tally.sh redemarrer"; fi
+    fi
+    if [ "$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$NOM_HTTPS/" 2>>"$JOURNAL")" = 200 ]; then ok "https://$NOM_HTTPS répond"
+    else alerte "https://$NOM_HTTPS ne répond pas encore : DNS vers ce serveur, ports 80 et 443 ouverts, certificat (journalctl -u caddy)"; fi
 }
 
 controler() {
@@ -373,6 +455,9 @@ controler
 etape "5. Service"
 preparer_service
 
+etape "6. HTTPS"
+preparer_https
+
 etape "Bilan"
 if [ ${#ALERTES[@]} -eq 0 ]; then ok "Tout est prêt."
 else
@@ -380,6 +465,6 @@ else
     for a in "${ALERTES[@]}"; do printf '   - %s\n' "$a"; done
 fi
 echo
-echo "  Interface : http://127.0.0.1:3000 (derrière HTTPS : deploy/Caddyfile) ; premier compte : admin / admin, à changer"
-echo "  Mise à jour : git pull && ./installer.sh serveur --systemd"
+echo "  Interface : ${NOM_HTTPS:+https://$NOM_HTTPS, }http://127.0.0.1:3000 sur ce serveur ; premier compte : admin / admin, à changer"
+echo "  Mise à jour : ./installer.sh mettre-a-jour"
 echo "  Contrôle à tout moment : ./installer.sh verifier"

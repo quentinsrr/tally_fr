@@ -154,7 +154,7 @@ function Chat() {
             </div>
           )}
           {turns.map((turn) => (
-            <TurnView key={turn.id} turn={turn} onClarify={clarify} onSave={save} onRetry={retry} busy={false} />
+            <TurnView key={turn.id} turn={turn} onClarify={clarify} onSave={save} onRetry={retry} onStop={thread ? () => runs.stop(thread.key, turn.id) : undefined} busy={false} />
           ))}
           <div ref={endRef} />
         </div>

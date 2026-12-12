@@ -12,17 +12,22 @@ L'API et l'interface n'écoutent que sur 127.0.0.1 : seul Caddy est joignable de
 
 ## Installation en une commande
 
-`installer.sh` fait les sections 1 à 5 et la 9, comme dans MedFlow. Chaque étape vérifie d'abord si elle est déjà
+`installer.sh` fait les sections 1 à 6 et la 9, comme dans MedFlow. Chaque étape vérifie d'abord si elle est déjà
 faite : le relancer est sans risque, et il ne remplace jamais un `.env` existant. Journal : `installation.log`.
 
 ```bash
 git clone https://github.com/quentinsrr/tally_fr.git /srv/tally && cd /srv/tally   # compte « tally »
 ./installer.sh prerequis                 # une fois, sudo : git, curl, make, Ollama (version figée) ; pilote NVIDIA contrôlé
-./installer.sh serveur --vllm --systemd  # cartes NVIDIA récentes : vLLM ; sans --vllm : Ollama
+./installer.sh serveur --vllm --systemd --https tally.exemple.fr
+                                         # cartes NVIDIA récentes : vLLM ; sans --vllm : Ollama
 # remplir dans .env la première base à interroger, puis :
 sudo systemctl restart tally
 ./installer.sh verifier                  # contrôle seul, à tout moment
+./installer.sh mettre-a-jour             # plus tard : nouvelle version du code
 ```
+
+Réseau interne sans DNS public : ajouter le certificat de l'établissement,
+`--https tally.interne --certificat /etc/ssl/tally.crt /etc/ssl/tally.key`.
 
 `serveur` :
 
@@ -42,10 +47,18 @@ sudo systemctl restart tally
    - Ollama : téléchargement du modèle ;
 
    puis un appel d'essai (`tally llm-check`) ;
-5. avec `--systemd`, installe et démarre le service `tally` (`deploy/tally.service`, adapté au compte et au dossier).
+5. avec `--systemd`, installe et démarre le service `tally` (`deploy/tally.service`, adapté au compte et au dossier),
+   et la sauvegarde de chaque nuit (`deploy/tally-sauvegarde.timer`, section 6) ;
+6. avec `--https NOM`, installe Caddy (paquet du système) et lui donne `deploy/Caddyfile` pour ce nom, contrôlé par
+   `caddy validate` ; un Caddyfile déjà là, d'un autre usage, est gardé dans `/etc/caddy/Caddyfile.avant-tally`. Il
+   met `TALLY_COOKIE_SECURE=true` dans `.env` (la seule ligne d'un `.env` existant qu'il change), puis vérifie que
+   `https://NOM` répond.
 
-Le bilan liste ce qui reste à faire : la base à interroger dans `.env`, `TALLY_COOKIE_SECURE=true` une fois en HTTPS,
-Caddy (section 4). Mise à jour : `git pull && ./installer.sh serveur --systemd`.
+Le bilan liste ce qui reste à faire, par exemple la base à interroger dans `.env`.
+
+**Mise à jour** : `./installer.sh mettre-a-jour` fait `git pull` (il refuse si des fichiers suivis ont été modifiés
+sur le serveur), puis relance `serveur` avec le script à jour : dépendances, interface recompilée, services
+redémarrés. `.env`, `instance/` et les modèles déjà téléchargés ne sont pas touchés.
 
 ## 1. Prérequis
 
@@ -99,7 +112,8 @@ En mode production, l'interface est recompilée automatiquement quand son code c
 
 ## 4. HTTPS avec Caddy
 
-`deploy/Caddyfile` est prêt : remplacer `tally.example.org` par le nom du serveur, puis :
+`./installer.sh serveur --https NOM` fait cette section. À la main : `deploy/Caddyfile` est prêt, remplacer
+`tally.example.org` par le nom du serveur, puis :
 
 ```bash
 sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
@@ -153,8 +167,9 @@ versions, comptes, droits, historique, réglages.
 - **Automatique** : une copie à chaque démarrage. **À la demande** : `./tally.sh sauvegarder` ou le bouton de l'écran
   Réglages. Les copies sont cohérentes même pendant que le serveur tourne. Les 30 dernières sont gardées dans
   `instance/backups/`.
-- **Tous les jours** (crontab du compte `tally`) :
-  `0 2 * * * cd /srv/tally && ./tally.sh sauvegarder >/dev/null`
+- **Chaque nuit** : installée par `./installer.sh serveur --systemd` (`tally-sauvegarde.timer`, vers 2 h, rattrapée au
+  démarrage si le serveur était éteint). Prochaine : `systemctl list-timers tally-sauvegarde`. Sans systemd, crontab
+  du compte `tally` : `0 2 * * * cd /srv/tally && ./tally.sh sauvegarder >/dev/null`
 - **Copier ailleurs** : `instance/backups/` est sur le même disque. Le recopier vers une autre machine, avec l'outil de
   sauvegarde de l'établissement.
 - **La clé** (`instance/secret.key` ou `TALLY_SECRET_KEY`) n'est **pas** dans les sauvegardes : la garder à part, dans

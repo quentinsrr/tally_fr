@@ -10,7 +10,8 @@ import { ResultTable } from "./ResultTable";
 import { SqlBlock } from "./SqlBlock";
 import { StepTimeline } from "./StepTimeline";
 
-export type Turn = { id: string; question: string; steps: Step[]; result: AgentResult | null; error: string | null };
+/** runId: the server's id once the question is sent (to stop it). */
+export type Turn = { id: string; question: string; steps: Step[]; result: AgentResult | null; error: string | null; runId?: string };
 
 const LAYER: Record<string, string> = {
   validator: "Validation du SQL",
@@ -37,6 +38,7 @@ function liveSql(steps: Step[]): string {
 
 /** Model and server errors in words a user can act on; the raw message stays visible after it. */
 function friendlyError(error: string): string {
+  if (/\bcancelled\b/.test(error)) return "Question arrêtée : rien n’a été enregistré.";
   if (/empty answer|cut off|could not be parsed/i.test(error))
     return `Le modèle a renvoyé une réponse inutilisable : relancer la question, ou la reformuler. (${error})`;
   if (/not reachable|unavailable/i.test(error)) return `Le serveur du modèle ne répond pas : réessayer dans un instant. (${error})`;
@@ -50,6 +52,7 @@ type Props = {
   onClarify: (option: { value: string; label: string }, clarificationId: string | null) => void;
   onSave: (question: string) => void;
   onRetry: (question: string) => void;
+  onStop?: () => void;
   busy: boolean;
 };
 
@@ -62,7 +65,7 @@ function RetryButton({ onClick, busy }: { onClick: () => void; busy: boolean }) 
   );
 }
 
-export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
+export function TurnView({ turn, onClarify, onSave, onRetry, onStop, busy }: Props) {
   const r = turn.result;
   const [showTable, setShowTable] = useState(true);
   const running = !r && !turn.error;
@@ -87,6 +90,12 @@ export function TurnView({ turn, onClarify, onSave, onRetry, busy }: Props) {
 
       <div className="ml-10 space-y-3">
         <StepTimeline steps={turn.steps} running={running} />
+        {running && onStop && (
+          <button type="button" onClick={onStop} title="Arrêter cette question : elle quitte la file d’attente, ou s’arrête à l’étape suivante"
+            className="rounded-md border border-zinc-300 bg-white px-2.5 py-1 text-[12.5px] font-medium text-zinc-700 hover:border-red-400 hover:text-red-700">
+            ■ Arrêter
+          </button>
+        )}
 
         {turn.error && (
           <div className="flex items-center rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-[13.5px] text-red-800">

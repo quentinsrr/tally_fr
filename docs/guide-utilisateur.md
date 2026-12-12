@@ -64,7 +64,9 @@ Une question continue quoi que vous fassiez :
 - vous pouvez poser une autre question sans attendre : dans une nouvelle conversation, elle part tout de suite ;
   dans la même conversation, elle attend la réponse précédente, dont elle a besoin ;
 - vous pouvez recharger la page ou la fermer : les questions en cours reviennent à la réouverture, et les réponses
-  terminées entre-temps sont dans l'historique.
+  terminées entre-temps sont dans l'historique ;
+- une question lancée par erreur s'arrête avec **« ■ Arrêter »** sous ses étapes : elle quitte la file d'attente,
+  ou s'arrête à l'étape suivante, et rien n'est enregistré.
 
 Quand plusieurs personnes interrogent Tally en même temps, les questions passent chacune à leur tour ; l'écran
 indique combien de questions sont avant la vôtre.

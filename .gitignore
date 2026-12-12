@@ -58,3 +58,4 @@ docs/_autosummary/
 installation.log
 deploy/*.local.*
 deploy/vllm/*.local.*
+deploy/Caddyfile.local
