@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 import httpx
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import ValidationError
 
 from tally.api.auth import Admin
@@ -17,6 +17,7 @@ from tally.llm.gpu_queue import gpu_queue
 from tally.llm.ollama import installed_models, loaded_models
 from tally.workspace.app_settings import describe
 from tally.workspace.backup import create_backup, list_backups
+from tally.workspace.monitoring import summary
 from tally.workspace.registry import Workspace
 
 
@@ -61,6 +62,13 @@ def settings_routes() -> APIRouter:
         except (ValidationError, ValueError) as exc:
             raise HTTPException(422, _first_error(exc)) from exc
         return _state(workspace)
+
+    @router.get("/monitoring")
+    def monitoring(request: Request, admin: Admin, days: Annotated[int, Query(ge=1, le=90)] = 14) -> dict[str, Any]:
+        """Questions, outcomes, response times and ratings day by day, and the model queue since the start."""
+        workspace = _workspace(request)
+        local = workspace.settings.llm_provider in LOCAL_SERVERS
+        return {**summary(workspace.appdb, days=days), "queue": gpu_queue().stats() if local else None}
 
     @router.post("/backups", status_code=201)
     def backup_now(request: Request, admin: Admin) -> dict[str, Any]:

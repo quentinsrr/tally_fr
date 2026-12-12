@@ -298,3 +298,31 @@ def test_users_rate_their_own_answers_and_admins_see_the_wrong_ones(appdb: AppDa
         store.rate(turn.id, -1)
         assert store.delete_conversation(cid)
     assert store.reported() == []  # gone with the conversation
+
+
+def test_monitoring_counts_questions_times_and_ratings_by_day(appdb: AppDatabase) -> None:
+    import datetime as dt
+
+    from tally.workspace.monitoring import summary
+
+    store = SqliteStore(appdb, "ventes")
+    day = dt.datetime(2026, 12, 10, 9, tzinfo=dt.UTC)
+    with acting_as(Actor("ana")):
+        for status, ms in (("answered", 1000), ("answered", 3000), ("answered", 9000), ("refused", 0), ("error", 0)):
+            store.audit(AuditRecord(question=f"q{ms}", status=status, duration_ms=ms, ts=day))
+        cid = store.new_conversation()
+        turn = TurnRecord(conversation_id=cid, question="q", status="answered")
+        store.add_turn(turn)
+        store.rate(turn.id, -1)
+    with acting_as(Actor("bob")):
+        store.audit(AuditRecord(question="old", status="answered", duration_ms=50, ts=day - dt.timedelta(days=30)))
+    report = summary(appdb, days=3, today=dt.date(2026, 12, 11))
+    assert [d["day"] for d in report["days"]] == ["2026-12-09", "2026-12-10", "2026-12-11"]
+    t = report["totals"]
+    assert (t["questions"], t["answered"], t["refused"], t["errors"], t["users"]) == (5, 3, 1, 1, 1)
+    assert (t["p50_ms"], t["p95_ms"]) == (3000, 9000)
+    assert report["days"][1]["questions"] == 5 and report["days"][0]["questions"] == 0
+    assert report["connections"][0]["id"] == "ventes"
+    assert [s["question"] for s in report["slowest"]] == ["q9000", "q3000", "q1000"]
+    assert t["thumbs_down"] == 0  # rated today, outside the span
+    assert summary(appdb, days=1)["totals"]["thumbs_down"] == 1

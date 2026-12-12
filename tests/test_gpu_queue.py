@@ -100,3 +100,13 @@ def test_listener_hears_the_position_and_memory_errors_are_classified() -> None:
     thread.join()
     running.join()
     assert queue.state()["history"][0]["status"] == "memory"
+
+
+def test_stats_give_wait_and_run_times_of_the_recent_calls() -> None:
+    queue = GpuQueue(slots=1)
+    assert queue.stats()["calls"] == 0 and queue.stats()["wait_p50_s"] is None
+    for _ in range(3):
+        with queue.slot("m", ["h"]):
+            pass
+    stats = queue.stats()
+    assert stats["calls"] == 3 and stats["run_p95_s"] is not None and stats["waiting"] == 0

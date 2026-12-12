@@ -85,6 +85,19 @@ export type Health = {
 
 export type Saved = { id: number; question: string; description: string; category: string };
 export type ConversationSummary = { id: string; title: string; created_at: string; last_at: string; turns: number };
+/** The monitoring screen: questions, outcomes, times and ratings by day; the model queue since the start. */
+export type Figures = { questions: number; answered: number; clarifications: number; refused: number; errors: number;
+  users: number; p50_ms: number | null; p95_ms: number | null };
+export type Monitoring = {
+  from: string; to: string;
+  totals: Figures & { thumbs_up: number; thumbs_down: number };
+  days: (Figures & { day: string; thumbs_up: number; thumbs_down: number })[];
+  connections: (Figures & { id: string; name: string })[];
+  slowest: { question: string; connection: string; duration_ms: number; day: string }[];
+  queue: { calls: number; wait_p50_s: number | null; wait_p95_s: number | null; run_p50_s: number | null; run_p95_s: number | null;
+    counts: Record<string, number>; running: number; waiting: number; slots: number } | null;
+};
+
 /** A user's rating of an answer, and the 👎 the administrators see. */
 export type Feedback = { rating: -1 | 1; comment: string };
 export type Reported = { turn_id: string; username: string; comment: string; created_at: string; question: string; sql: string; answer: string };
@@ -391,6 +404,7 @@ export const api = {
     json<UserRow>(`/api/users/${id}`, send("PUT", body)),
   deleteUser: (id: number) => json<void>(`/api/users/${id}`, send("DELETE")),
   settings: () => json<ServerSettings>("/api/settings"),
+  monitoring: (days = 14) => json<Monitoring>(`/api/settings/monitoring?days=${days}`),
   saveSettings: (changes: Partial<Record<keyof EditableSettings, string | number | null>>) =>
     json<ServerSettings>("/api/settings", send("PUT", { changes })),
   backupNow: () => json<{ name: string; backups: BackupFile[] }>("/api/settings/backups", send("POST")),

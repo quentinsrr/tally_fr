@@ -296,6 +296,36 @@ class GpuQueue:
                 "counts": dict(self._counts),
             }
 
+    def stats(self) -> dict[str, Any]:
+        """Wait and run times of the calls kept in the history (since the start of the process), for monitoring.
+
+        Returns:
+            Number of calls, median and 95th percentile of the wait and of the run (seconds), counts by status,
+            and what waits or runs now.
+        """
+        with self._condition:
+            calls = [c for c in self._history if c.status != REFUSED]
+            waits = sorted(c.wait_s for c in calls)
+            runs = sorted(c.run_s for c in calls if c.run_s is not None)
+            return {
+                "calls": len(calls),
+                "wait_p50_s": _rank(waits, 0.5),
+                "wait_p95_s": _rank(waits, 0.95),
+                "run_p50_s": _rank(runs, 0.5),
+                "run_p95_s": _rank(runs, 0.95),
+                "counts": dict(self._counts),
+                "running": len(self._running),
+                "waiting": len(self._waiting),
+                "slots": self.slots,
+            }
+
+
+def _rank(ordered: list[float], share: float) -> float | None:
+    """Nearest-rank percentile of sorted values, rounded to the tenth of a second."""
+    if not ordered:
+        return None
+    return round(ordered[min(len(ordered) - 1, max(0, round(share * len(ordered) + 0.5) - 1))], 1)
+
 
 _queue: GpuQueue | None = None
 _create = threading.Lock()

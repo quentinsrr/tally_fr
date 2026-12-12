@@ -91,3 +91,14 @@ test("an answer is downloaded, rated wrong, and reaches the administrators' list
   await page.getByRole("button", { name: "Ajouter aux questions de test" }).click();
   await expect(page.getByText("dans les questions de test (à enregistrer)")).toBeVisible();
 });
+
+test("the monitoring screen counts the questions asked", async ({ page }) => {
+  await ask(page, HERO);
+  await expect(page.locator("span", { hasText: /^5 lignes$/ })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("link", { name: "Suivi" }).click();
+  await expect(page.getByRole("heading", { name: "Suivi" })).toBeVisible();
+  await expect(page.getByText("Questions par jour")).toBeVisible();
+  await page.getByText("Tableau jour par jour").click();
+  await expect(page.locator("td", { hasText: "Lumora" }).first()).toBeVisible();
+  if (process.env.E2E_SCREENSHOT) await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
+});

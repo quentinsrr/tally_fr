@@ -159,6 +159,14 @@ WantedBy=multi-user.target
 
 Puis `sudo systemctl enable --now tally`. Les journaux restent dans `.cache/run/` (`./tally.sh journaux`).
 
+## Suivi
+
+L'écran **Suivi** (administrateurs) montre, pour toutes les bases, sur 7 à 90 jours : le nombre de questions et
+d'utilisateurs, la part répondue, les erreurs et les refus, le temps de réponse (médiane et 95 % des questions),
+les 👍 / 👎, puis le détail par base et les réponses les plus lentes. Il lit le journal d'audit, jamais les données
+des résultats. Pour un modèle servi sur ce serveur, il montre aussi la file d'attente depuis le dernier démarrage :
+une attente qui s'allonge aux heures chargées veut dire que le modèle est saturé (une carte de plus, ou vLLM).
+
 ## 6. Sauvegardes
 
 Tout ce qui a été saisi dans l'application est dans `instance/tally.db` : connexions, couches sémantiques et leurs

@@ -15,6 +15,7 @@ const NAV = [
   { href: "/schema", label: "Schéma et couche sémantique", icon: SchemaIcon, admin: false },
   { href: "/eval", label: "Évaluation", icon: EvalIcon, admin: true },
   { href: "/audit", label: "Journal d'audit", icon: AuditIcon, admin: false },
+  { href: "/suivi", label: "Suivi", icon: EvalIcon, admin: true },
   { href: "/bases", label: "Bases de données", icon: SchemaIcon, admin: true },
   { href: "/utilisateurs", label: "Utilisateurs", icon: ShieldIcon, admin: true },
   { href: "/reglages", label: "Réglages", icon: EvalIcon, admin: true },
