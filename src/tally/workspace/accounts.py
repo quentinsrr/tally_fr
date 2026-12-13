@@ -21,13 +21,25 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from tally.logging_config import get_logger
 from tally.workspace.appdb import AppDatabase
+from tally.workspace.directory import Directory, DirectoryError
+
+log = get_logger(__name__)
 
 ROLES = ("admin", "user")
 MIN_PASSWORD = 12
 ADMIN = "admin"
 INITIAL_ADMIN_PASSWORD = "admin"
 """The first account, as in MedFlow: admin / admin, changed at the first login (nothing else allowed before)."""
+
+
+class DirectoryUnavailableError(RuntimeError):
+    """The organisation's directory does not answer: its people cannot log in for now."""
+
+
+DIRECTORY = "!directory"
+"""Password hash of an account of the organisation's directory: no local password, the directory checks it."""
 LOCK_ATTEMPTS = 5
 LOCK_SECONDS = 15 * 60
 _USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -131,6 +143,8 @@ class User:
     connections: list[str] = field(default_factory=list)
     must_change: bool = False
     """Provisional password: the user must choose one before doing anything else."""
+    directory: bool = False
+    """The organisation's directory checks the password (no password in Tally)."""
     """Databases this user may query (administrators may query all)."""
 
     @property
@@ -160,6 +174,7 @@ class User:
             "created_at": self.created_at,
             "connections": self.connections,
             "must_change": self.must_change,
+            "directory": self.directory,
         }
 
 
@@ -175,8 +190,10 @@ class Accounts:
         session_hours: Lifetime of a session.
     """
 
-    def __init__(self, appdb: AppDatabase, *, session_hours: int = 12) -> None:
+    def __init__(self, appdb: AppDatabase, *, session_hours: int = 12, directory: Directory | None = None) -> None:
         self.appdb = appdb
+        self.directory = directory
+        """The organisation's directory, when people log in with it (accounts created at their first login)."""
         self.session_hours = session_hours
         self._failures: dict[str, list[float]] = {}
         self._lock = threading.Lock()
@@ -199,6 +216,7 @@ class Accounts:
             created_at=row["created_at"],
             connections=[r["connection_id"] for r in access],
             must_change=bool(row["must_change"]),
+            directory=row["password_hash"] == DIRECTORY,
         )
 
     def users(self) -> list[User]:
@@ -258,6 +276,8 @@ class Accounts:
         user = self.get(user_id)
         if user is None:
             raise KeyError(user_id)
+        if user.directory:
+            raise ValueError("password: managed by the organisation's directory")
         provisional = provisional_password()
         with self.appdb.connect() as conn:
             conn.execute(
@@ -385,6 +405,8 @@ class Accounts:
         user = self.get(user_id)
         if user is None:
             raise KeyError(user_id)
+        if user.directory:
+            raise ValueError("password: managed by the organisation's directory")
         check_password_strength(password, user.username)
         if self.check_password(user_id, password):
             raise ValueError("password: the new password must differ from the current one")
@@ -449,8 +471,14 @@ class Accounts:
             raise PermissionError("too many failed attempts: try again in 15 minutes")
         with self.appdb.connect() as conn:
             row = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
-            stored = row["password_hash"] if row else hash_password("timing-equaliser")
-            ok = verify_password(password, stored) and row is not None and bool(row["active"])
+        if self.directory is not None and (row is None or row["password_hash"] == DIRECTORY):
+            row = self._from_directory(username, password, row)
+        with self.appdb.connect() as conn:
+            if row is not None and row["password_hash"] == DIRECTORY:
+                ok = bool(row["active"])  # just checked by the directory
+            else:
+                stored = row["password_hash"] if row else hash_password("timing-equaliser")
+                ok = verify_password(password, stored) and row is not None and bool(row["active"])
             if not ok:
                 for key in keys:
                     self._fail(key)
@@ -467,6 +495,40 @@ class Accounts:
             for key in keys:
                 self._failures.pop(key, None)
         return user, token
+
+    def _from_directory(self, username: str, password: str, row: sqlite3.Row | None) -> sqlite3.Row | None:
+        """Check the password with the directory; create or refresh the account. None: refused.
+
+        Raises:
+            DirectoryUnavailableError: The directory cannot be reached (local accounts still log in).
+        """
+        assert self.directory is not None
+        if not _USERNAME.match(username):
+            return None
+        try:
+            person = self.directory.authenticate(username, password)
+        except DirectoryError as exc:
+            log.error("directory.unavailable", error=str(exc)[:300])
+            raise DirectoryUnavailableError("the organisation's directory does not answer: try again later") from exc
+        if person is None:
+            return None
+        with self.appdb.connect() as conn:
+            if row is None:
+                role = "admin" if person.is_admin else "user"
+                conn.execute(
+                    "INSERT INTO users (username, display_name, password_hash, role, created_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (username, person.display_name, DIRECTORY, role, _now().isoformat(timespec="seconds")),
+                )
+                log.info("directory.account_created", user=username, role=role)
+            else:
+                conn.execute("UPDATE users SET display_name = ? WHERE id = ?", (person.display_name, row["id"]))
+                if person.is_admin is not None:  # the administrators' group decides
+                    conn.execute(
+                        "UPDATE users SET role = ? WHERE id = ?", ("admin" if person.is_admin else "user", row["id"])
+                    )
+            fresh: sqlite3.Row | None = conn.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        return fresh
 
     def user_for(self, token: str) -> User | None:
         """Return the account of a session token.

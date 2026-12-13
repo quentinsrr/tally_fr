@@ -312,6 +312,7 @@ export type Me = {
   connections?: string[];
   accounts: boolean;
   must_change?: boolean;
+  directory?: boolean;
 };
 
 export type UserRow = {
@@ -323,6 +324,7 @@ export type UserRow = {
   created_at: string;
   connections: string[];
   must_change: boolean;
+  directory?: boolean;
   provisional_password?: string;
 };
 
@@ -413,6 +415,9 @@ export const api = {
   deleteConnection: (id: string) => json<void>(`/api/connections/${id}`, send("DELETE")),
   testConnection: (body: ConnectionForm) => json<ConnectionTest>("/api/connections/test", send("POST", body)),
   tables: (id: string) => json<{ tables: ExposedTable[] }>(`/api/connections/${id}/tables`),
+  proposeTable: (id: string, table: string) =>
+    json<{ description: string; synonyms: string[]; column_descriptions: Record<string, string> }>(
+      `/api/connections/${id}/tables/${encodeURIComponent(table)}/propose`, send("POST", {})),
   saveTables: (id: string, tables: Record<string, TableChange>) =>
     json<LayerSave>(`/api/connections/${id}/tables`, send("PUT", { tables })),
   vocabulary: (id: string) => json<Vocabulary>(`/api/connections/${id}/vocabulary`),

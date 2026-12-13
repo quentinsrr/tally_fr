@@ -33,6 +33,12 @@ export default function AccountPage() {
           {me.display_name || me.username} ({me.username}) · {me.role === "admin" ? "administrateur, toutes les bases" : `bases : ${connections.map((c) => c.name).join(", ") || "aucune"}`}
         </p>
       </header>
+      {me.directory ? (
+        <p className="max-w-md rounded-lg border border-line bg-white px-5 py-4 text-[13px] text-zinc-600">
+          Votre mot de passe est celui de votre compte de l’établissement : il se change avec les outils habituels de
+          l’établissement, pas dans Tally.
+        </p>
+      ) : (
       <form onSubmit={(e) => void submit(e)} className="max-w-md space-y-3 rounded-lg border border-line bg-white px-5 py-4">
         <h2 className="text-[13px] font-semibold">Changer de mot de passe</h2>
         {[
@@ -49,6 +55,7 @@ export default function AccountPage() {
         {message && <p className={cn("text-[13px]", message.ok ? "text-emerald-700" : "text-red-700")}>{message.text}</p>}
         <button type="submit" className="rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft">Changer</button>
       </form>
+      )}
     </div>
   );
 }

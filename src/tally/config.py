@@ -80,6 +80,23 @@ class Settings(BaseSettings):
     """How long a login lasts."""
     cookie_secure: bool = False
     """Send the session cookie over HTTPS only: set to true as soon as the server is reached through HTTPS."""
+    ldap_url: str = ""
+    """The organisation's directory (LDAP or Active Directory), ``ldaps://annuaire.exemple.fr``: people log in with
+    their usual name and password. Empty = Tally's own accounts only."""
+    ldap_bind_dn: str = ""
+    """Service account that looks people up (read-only), ``CN=svc-tally,OU=Services,DC=exemple,DC=fr``."""
+    ldap_bind_password: str = ""
+    """Its password."""
+    ldap_base_dn: str = ""
+    """Where people are looked up, ``OU=Personnes,DC=exemple,DC=fr``."""
+    ldap_user_filter: str = "(|(sAMAccountName={username})(uid={username}))"
+    """How a login name is found ({username}: the name typed, escaped)."""
+    ldap_user_group: str = ""
+    """Only members of this group may log in (its DN); empty = everyone found under ldap_base_dn."""
+    ldap_admin_group: str = ""
+    """Members of this group are administrators (its DN); empty = roles are given in Tally's Users screen."""
+    ldap_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    """Connection and request time limit of the directory."""
     app_schema: str = "tally"
     """Schema for Tally's own tables; the reader role has no access to it."""
     seed_demo: bool = False

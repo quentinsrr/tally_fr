@@ -164,7 +164,9 @@ function Login({ onDone }: { onDone: () => void }) {
           ? "Identifiant ou mot de passe incorrect."
           : err instanceof ApiError && err.status === 429
             ? "Trop d’essais manqués : réessayez dans 15 minutes."
-            : `Connexion impossible : ${err instanceof Error ? err.message : String(err)}`,
+            : err instanceof ApiError && err.status === 503
+              ? "L’annuaire de l’établissement ne répond pas : réessayez dans un instant, ou prévenez l’administrateur."
+              : `Connexion impossible : ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setBusy(false);

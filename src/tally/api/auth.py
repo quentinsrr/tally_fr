@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.requests import Request as StarletteRequest
 
-from tally.workspace.accounts import User
+from tally.workspace.accounts import DirectoryUnavailableError, User
 from tally.workspace.history import Actor, acting_as
 from tally.workspace.registry import Workspace
 
@@ -147,6 +147,8 @@ def auth_routes() -> APIRouter:
             result = workspace.accounts.login(body.username, body.password, client=client)
         except PermissionError as exc:
             raise HTTPException(429, str(exc)) from exc
+        except DirectoryUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
         if result is None:
             raise HTTPException(401, "wrong user name or password")
         user, token = result

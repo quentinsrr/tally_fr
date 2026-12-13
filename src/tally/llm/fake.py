@@ -92,6 +92,11 @@ class FakeModel:
             time.sleep(self.delay_seconds)
         if messages and messages[0]["content"] == ANSWER_SYSTEM:
             return Completion(text=self._answer(messages), model="fake/demo")
+        if messages and messages[0]["content"].startswith("You document a database"):
+            table = messages[1]["content"].split("\n", 1)[0].removeprefix("Table: ").split(" (", 1)[0]
+            proposal = {"description": f"Une ligne par élément de {table} (description de démonstration).",
+                        "synonyms": [f"{table} (démo)"], "columns": {}}  # fmt: skip
+            return Completion(text=json.dumps(proposal, ensure_ascii=False), model="fake/demo")
         prompt = next(m["content"] for m in messages if m["role"] == "user")
         question = ""
         previous: str | None = None

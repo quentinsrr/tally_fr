@@ -23,6 +23,7 @@ dependencies = [
     "oracledb==26.0.1",
     "langgraph==1.3.0",
     "langchain-core==1.9.3",
+    "ldap3==2.9.1",
 ]
 
 [dependency-groups]
@@ -71,3 +72,7 @@ strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "src"
 packages = ["tally"]
+
+[[tool.mypy.overrides]]
+module = ["ldap3", "ldap3.*"]  # no type information published
+ignore_missing_imports = true

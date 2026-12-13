@@ -107,6 +107,7 @@ export default function UsersPage() {
                   <div className="font-medium">{u.display_name}</div>
                   <div className="font-mono text-[11.5px] text-zinc-500">{u.username}</div>
                   {u.must_change && <div className="text-[11px] text-amber-700">mot de passe provisoire</div>}
+                  {u.directory && <div className="text-[11px] text-sky-700" title="Mot de passe vérifié par l’annuaire de l’établissement">annuaire</div>}
                 </td>
                 <td className="px-3 py-2">
                   <select value={u.role} disabled={u.id === me.id}
@@ -140,9 +141,11 @@ export default function UsersPage() {
                   </button>
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  <button type="button" onClick={() => void resetPassword(u)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">
-                    Réinitialiser le mot de passe
-                  </button>
+                  {!u.directory && (
+                    <button type="button" onClick={() => void resetPassword(u)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">
+                      Réinitialiser le mot de passe
+                    </button>
+                  )}
                   {u.id !== me.id && (
                     <button type="button"
                       onClick={() => { if (window.confirm(`Supprimer le compte ${u.username} et son historique de conversations ?`)) void run(() => api.deleteUser(u.id), `${u.username} supprimé.`); }}

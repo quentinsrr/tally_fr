@@ -84,6 +84,35 @@ export default function TablesPage() {
     return next;
   });
 
+  // The model proposes from the schema alone; only empty fields are filled, nothing is saved until « Enregistrer ».
+  const [proposing, setProposing] = useState<string | null>(null);
+  const propose = async (table: string): Promise<boolean> => {
+    setProposing(table);
+    try {
+      const p = await api.proposeTable(id, table);
+      setDraft((d) => {
+        const t = d[table];
+        const columns = { ...t.columns };
+        for (const [name, text] of Object.entries(p.column_descriptions)) if (!columns[name]?.trim()) columns[name] = text;
+        return { ...d, [table]: { ...t, description: t.description.trim() ? t.description : p.description,
+          synonyms: t.synonyms.trim() ? t.synonyms : p.synonyms.join(", "), columns } };
+      });
+      return true;
+    } catch (e) {
+      setMessage({ ok: false, text: `${table} : ${e instanceof Error ? e.message : String(e)}` });
+      return false;
+    } finally {
+      setProposing(null);
+    }
+  };
+  const undescribed = (tables ?? []).filter((t) => draft[t.name]?.allowed && !draft[t.name]?.description.trim() && !t.comment);
+  const proposeAll = async () => {
+    setMessage(null);
+    let done = 0;
+    for (const t of undescribed) if (await propose(t.name)) done += 1;
+    setMessage({ ok: true, text: `${done} table${done > 1 ? "s" : ""} décrite${done > 1 ? "s" : ""} par le modèle, à partir du schéma seul : relire (« Décrire et annoter »), corriger, puis Enregistrer.` });
+  };
+
   const save = async () => {
     setBusy(true);
     setMessage(null);
@@ -143,6 +172,13 @@ export default function TablesPage() {
                 {suggestions > 1 ? `Marquer les ${suggestions} colonnes suspectes` : "Marquer la colonne suspecte"}
               </button>
             )}
+            {undescribed.length > 0 && (
+              <button type="button" disabled={proposing !== null} onClick={() => void proposeAll()}
+                title="Le modèle lit les noms, types, clés et commentaires (aucune donnée) ; rien n’est enregistré avant relecture"
+                className="rounded-md border border-violet-300 bg-violet-50 px-2.5 py-1 text-[12.5px] text-violet-900 hover:border-violet-500 disabled:opacity-60">
+                {proposing ? `Proposition en cours : ${proposing}…` : `Proposer les descriptions manquantes (${undescribed.length})`}
+              </button>
+            )}
             <button type="button" disabled={busy || changed.length === 0} onClick={() => void save()}
               className="ml-auto rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft disabled:bg-zinc-300">
               {busy ? "Vérification…" : changed.length ? `Enregistrer (${changed.length})` : "Aucune modification"}
@@ -184,6 +220,13 @@ export default function TablesPage() {
                           onChange={(e) => edit(t.name, { synonyms: e.target.value })}
                           className="rounded-md border border-zinc-300 bg-white px-2 py-1" />
                       </label>
+                      <div className="flex items-center gap-2 md:col-span-2">
+                        <button type="button" disabled={proposing !== null} onClick={() => void propose(t.name)}
+                          className="rounded-md border border-violet-300 bg-white px-2.5 py-1 text-[12px] text-violet-900 hover:border-violet-500 disabled:opacity-60">
+                          {proposing === t.name ? "Le modèle écrit…" : "Proposer avec le modèle"}
+                        </button>
+                        <span className="text-[11.5px] text-zinc-500">remplit les champs vides à partir du schéma (aucune donnée lue) ; à relire avant d’enregistrer</span>
+                      </div>
                       <label className="grid gap-1 md:col-span-2">
                         <span className="text-zinc-500">Notes pour l’IA (une par ligne : règles, pièges, valeurs à connaître)</span>
                         <textarea rows={Math.max(2, d.notes.split("\n").length)} value={d.notes}

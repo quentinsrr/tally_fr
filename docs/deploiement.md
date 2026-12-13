@@ -159,6 +159,34 @@ WantedBy=multi-user.target
 
 Puis `sudo systemctl enable --now tally`. Les journaux restent dans `.cache/run/` (`./tally.sh journaux`).
 
+## Annuaire de l'établissement (LDAP / Active Directory)
+
+Facultatif : les personnes se connectent avec leur identifiant et leur mot de passe habituels. Dans `.env` :
+
+```bash
+TALLY_LDAP_URL=ldaps://annuaire.exemple.fr
+TALLY_LDAP_BIND_DN=CN=svc-tally,OU=Services,DC=exemple,DC=fr     # compte de service, lecture seule
+TALLY_LDAP_BIND_PASSWORD=…
+TALLY_LDAP_BASE_DN=OU=Personnes,DC=exemple,DC=fr
+TALLY_LDAP_USER_GROUP=CN=Tally-Utilisateurs,OU=Groupes,DC=exemple,DC=fr   # facultatif : qui peut se connecter
+TALLY_LDAP_ADMIN_GROUP=CN=Tally-Admins,OU=Groupes,DC=exemple,DC=fr        # facultatif : qui administre
+```
+
+- Tally cherche la personne avec le compte de service (filtre `TALLY_LDAP_USER_FILTER`, par défaut
+  `sAMAccountName` pour Active Directory ou `uid` pour OpenLDAP), puis vérifie le mot de passe en se connectant à
+  l'annuaire en son nom. Le mot de passe n'est jamais gardé par Tally.
+- Le compte Tally est créé à la première connexion, avec le nom affiché de l'annuaire. **Il n'a accès à aucune
+  base** : l'administrateur les donne dans l'écran Utilisateurs (badge « annuaire »). Désactiver le compte dans Tally
+  suffit à bloquer la personne, même si l'annuaire l'accepte.
+- Avec `TALLY_LDAP_ADMIN_GROUP`, le rôle suit l'appartenance au groupe à chaque connexion ; sans, il se règle dans
+  Tally. Les groupes imbriqués ne sont pas suivis : nommer le groupe dont les personnes sont membres directs.
+- Le compte local `admin` reste utilisable, y compris quand l'annuaire ne répond pas : c'est le compte de secours.
+  Les autres comptes locaux aussi.
+- Utiliser `ldaps://` (chiffré). Le compte de service n'a besoin que de lire les personnes et les groupes.
+
+Essai : se connecter avec un compte de l'annuaire, puis vérifier dans Utilisateurs que le compte est apparu. Un
+annuaire injoignable affiche « l'annuaire de l'établissement ne répond pas » (détail dans `./tally.sh journaux`).
+
 ## Suivi
 
 L'écran **Suivi** (administrateurs) montre, pour toutes les bases, sur 7 à 90 jours : le nombre de questions et

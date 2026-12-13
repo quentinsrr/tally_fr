@@ -102,3 +102,15 @@ test("the monitoring screen counts the questions asked", async ({ page }) => {
   await expect(page.locator("td", { hasText: "Lumora" }).first()).toBeVisible();
   if (process.env.E2E_SCREENSHOT) await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
 });
+
+test("the model proposes a table description, to review before saving", async ({ page }) => {
+  const base = await page.getByLabel("Base interrogée").inputValue();
+  await page.goto(`/bases/${base}`);
+  await page.waitForLoadState("networkidle"); // the schema is read once more in development mode
+  await page.getByRole("button", { name: "Décrire et annoter" }).first().click();
+  const description = page.locator("textarea").first();
+  await description.fill("");
+  await page.getByRole("button", { name: "Proposer avec le modèle" }).click();
+  await expect(description).toHaveValue(/description de démonstration/, { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /Enregistrer \(1\)/ })).toBeVisible(); // not saved yet
+});

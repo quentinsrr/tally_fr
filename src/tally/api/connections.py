@@ -13,6 +13,8 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from tally.api.auth import Admin, CurrentUser
+from tally.llm.base import LLMError
+from tally.schema.describe import ProposalError, propose_description
 from tally.schema.semantic import parse_semantic_layer
 from tally.services import introspect_schema, layer_problems
 from tally.workspace.accounts import User
@@ -230,6 +232,25 @@ def connection_routes() -> APIRouter:
         except (yaml.YAMLError, ValidationError, ValueError) as exc:
             return {"ok": False, "saved": False, "problems": [_first_lines(str(exc))]}
         return _check_and_save(workspace, connection, text, force=False, author=_name(admin), source="tables")
+
+    @router.post("/{connection_id}/tables/{table}/propose")
+    def propose(request: Request, admin: Admin, connection_id: str, table: str) -> dict[str, Any]:
+        """Descriptions of a table proposed by the model from the schema alone; nothing is saved."""
+        workspace = _workspace(request)
+        connection = _existing(workspace, connection_id)
+        settings = connection_settings(workspace.settings, connection)
+        try:
+            catalog = introspect_schema(settings, all_tables_layer(connection_layer(connection)))
+        except Exception as exc:
+            raise HTTPException(502, f"database: {_first_lines(str(exc), 1)}") from exc
+        info = catalog.tables.get(table)
+        if info is None:
+            raise HTTPException(404, f"unknown table {table!r}")
+        try:
+            llm = workspace.services(connection_id).llm
+            return propose_description(llm, info, [t for t in catalog.tables if t != table], "fr")
+        except (ProposalError, LLMError) as exc:
+            raise HTTPException(502, f"model: {_first_lines(str(exc), 1)}") from exc
 
     @router.get("/{connection_id}/vocabulary")
     def get_vocabulary(request: Request, admin: Admin, connection_id: str) -> dict[str, Any]:
