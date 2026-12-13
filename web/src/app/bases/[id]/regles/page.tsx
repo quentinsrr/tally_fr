@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/Session";
 import { api, type Vocabulary } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { t } from "@/lib/i18n";
 
 // Lists are edited as text (comma- or line-separated) so typing a separator does not jump.
 type Metric = { name: string; description: string; synonyms: string; view: string; sql: string };
@@ -63,8 +64,8 @@ function Section({ title, help, children }: { title: string; help: string; child
   return (
     <section className="rounded-lg border border-line bg-white">
       <div className="border-b border-line px-4 py-2">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
-        <p className="text-[11.5px] text-zinc-500">{help}</p>
+        <h2 className="text-[13px] font-semibold">{t(title)}</h2>
+        <p className="text-[11.5px] text-zinc-500">{t(help)}</p>
       </div>
       <div className="space-y-2 px-4 py-3">{children}</div>
     </section>
@@ -74,7 +75,7 @@ function Section({ title, help, children }: { title: string; help: string; child
 function Field({ label, children, wide }: { label: string; children: React.ReactNode; wide?: boolean }) {
   return (
     <label className={cn("grid gap-1 text-[12px]", wide && "md:col-span-2")}>
-      <span className="text-zinc-500">{label}</span>
+      <span className="text-zinc-500">{t(label)}</span>
       {children}
     </label>
   );
@@ -112,10 +113,10 @@ export default function RulesPage() {
     try {
       const result = await api.saveVocabulary(id, fromDraft(draft));
       if (result.saved) {
-        setMessage({ ok: true, text: "Enregistré (nouvelle version de la couche). Les prochaines questions en tiennent compte." });
+        setMessage({ ok: true, text: t("Enregistré (nouvelle version de la couche). Les prochaines questions en tiennent compte.") });
         load();
       } else {
-        setMessage({ ok: false, text: "Rien n’a été enregistré :", problems: result.problems });
+        setMessage({ ok: false, text: t("Rien n’a été enregistré :"), problems: result.problems });
       }
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -124,7 +125,7 @@ export default function RulesPage() {
     }
   };
 
-  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">Réservé aux administrateurs.</p>;
+  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">{t("Réservé aux administrateurs.")}</p>;
   const set = (change: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...change } : d));
   const at = <T,>(list: T[], index: number, value: T) => list.map((x, i) => (i === index ? value : x));
   const without = <T,>(list: T[], index: number) => list.filter((_, i) => i !== index);
@@ -132,17 +133,15 @@ export default function RulesPage() {
   return (
     <div className="max-w-5xl space-y-4 px-8 py-6">
       <header>
-        <Link href="/bases" className="text-[12px] text-zinc-500 hover:text-zinc-800">← Bases de données</Link>
+        <Link href="/bases" className="text-[12px] text-zinc-500 hover:text-zinc-800">{t("← Bases de données")}</Link>
         <div className="mt-1 flex items-baseline gap-3">
-          <h1 className="text-[17px] font-semibold tracking-tight">Règles et vocabulaire de « {name} »</h1>
-          <Link href={`/bases/${id}`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">Tables (descriptions, notes, colonnes)</Link>
-          <Link href={`/bases/${id}/couche`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">YAML et versions</Link>
-          <Link href={`/bases/${id}/evaluation`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">Évaluation</Link>
+          <h1 className="text-[17px] font-semibold tracking-tight">{t("Règles et vocabulaire de « {name} »", { name })}</h1>
+          <Link href={`/bases/${id}`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">{t("Tables (descriptions, notes, colonnes)")}</Link>
+          <Link href={`/bases/${id}/couche`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">{t("YAML et versions")}</Link>
+          <Link href={`/bases/${id}/evaluation`} className="text-[12px] text-zinc-500 underline hover:text-zinc-800">{t("Évaluation")}</Link>
         </div>
         <p className="max-w-3xl text-[12.5px] text-zinc-500">
-          Ce que le modèle lit avant d’écrire le SQL, au-delà des tables. Une règle s’applique à toutes les questions ; elle
-          pèse plus qu’une note de table. Chaque enregistrement est contrôlé contre la base puis gardé comme version
-          (restaurable). Après un changement, relancer l’évaluation pour vérifier qu’il améliore les réponses.
+          {t("Ce que le modèle lit avant d’écrire le SQL, au-delà des tables. Une règle s’applique à toutes les questions ; elle pèse plus qu’une note de table. Chaque enregistrement est contrôlé contre la base puis gardé comme version (restaurable). Après un changement, relancer l’évaluation pour vérifier qu’il améliore les réponses.")}
         </p>
       </header>
 
@@ -153,41 +152,41 @@ export default function RulesPage() {
         </div>
       )}
 
-      {!draft ? <p className="text-[13px] text-zinc-500">Chargement…</p> : (
+      {!draft ? <p className="text-[13px] text-zinc-500">{t("Chargement…")}</p> : (
         <>
           <div className="sticky top-0 z-10 flex items-center gap-2 bg-zinc-50/90 py-2 backdrop-blur">
-            <span className="text-[12px] text-zinc-500">{dirty ? "Modifié, non enregistré" : "À jour"}</span>
-            {dirty && <button type="button" disabled={busy} onClick={() => setDraft(saved)} className="ml-auto rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[13px] hover:border-zinc-500">Annuler les modifications</button>}
+            <span className="text-[12px] text-zinc-500">{t(dirty ? "Modifié, non enregistré" : "À jour")}</span>
+            {dirty && <button type="button" disabled={busy} onClick={() => setDraft(saved)} className="ml-auto rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[13px] hover:border-zinc-500">{t("Annuler les modifications")}</button>}
             <button type="button" disabled={busy || !dirty} onClick={() => void save()}
               className={cn("rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft disabled:bg-zinc-300", !dirty && "ml-auto")}>
-              {busy ? "Contrôle contre la base…" : "Enregistrer"}
+              {t(busy ? "Contrôle contre la base…" : "Enregistrer")}
             </button>
           </div>
 
           <Section title="Description de la base" help="Une ou deux phrases : de quoi parle cette base, pour qui.">
             <textarea rows={2} value={draft.description} onChange={(e) => set({ description: e.target.value })} className={INPUT}
-              placeholder="Ventes et clients de la boutique en ligne, depuis 2020." />
+              placeholder={t("Ventes et clients de la boutique en ligne, depuis 2020.")} />
           </Section>
 
           <Section title="Règles métier" help="Ce qui vaut pour toutes les questions : définitions, filtres à toujours appliquer, statuts à exclure.">
             {draft.rules.map((rule, i) => (
               <div key={i} className="flex gap-2">
                 <textarea rows={Math.max(1, Math.ceil(rule.length / 110))} value={rule} onChange={(e) => set({ rules: at(draft.rules, i, e.target.value) })} className={INPUT} />
-                <button type="button" className={REMOVE} onClick={() => set({ rules: without(draft.rules, i) })}>Supprimer</button>
+                <button type="button" className={REMOVE} onClick={() => set({ rules: without(draft.rules, i) })}>{t("Supprimer")}</button>
               </div>
             ))}
-            <button type="button" className={ADD} onClick={() => set({ rules: [...draft.rules, ""] })}>+ Ajouter une règle</button>
+            <button type="button" className={ADD} onClick={() => set({ rules: [...draft.rules, ""] })}>{t("+ Ajouter une règle")}</button>
           </Section>
 
           <Section title="Vocabulaire" help="Les mots des utilisateurs et le nom qu’ils désignent dans la base (table, colonne, indicateur).">
             {draft.synonyms.map((s, i) => (
               <div key={i} className="grid grid-cols-[200px_1fr_auto] gap-2">
                 <input value={s.term} placeholder="revenue" onChange={(e) => set({ synonyms: at(draft.synonyms, i, { ...s, term: e.target.value }) })} className={MONO} />
-                <input value={s.words} placeholder="chiffre d’affaires, CA, ventes" onChange={(e) => set({ synonyms: at(draft.synonyms, i, { ...s, words: e.target.value }) })} className={INPUT} />
-                <button type="button" className={REMOVE} onClick={() => set({ synonyms: without(draft.synonyms, i) })}>Supprimer</button>
+                <input value={s.words} placeholder={t("chiffre d’affaires, CA, ventes")} onChange={(e) => set({ synonyms: at(draft.synonyms, i, { ...s, words: e.target.value }) })} className={INPUT} />
+                <button type="button" className={REMOVE} onClick={() => set({ synonyms: without(draft.synonyms, i) })}>{t("Supprimer")}</button>
               </div>
             ))}
-            <button type="button" className={ADD} onClick={() => set({ synonyms: [...draft.synonyms, { term: "", words: "" }] })}>+ Ajouter un terme</button>
+            <button type="button" className={ADD} onClick={() => set({ synonyms: [...draft.synonyms, { term: "", words: "" }] })}>{t("+ Ajouter un terme")}</button>
           </Section>
 
           <Section title="Indicateurs" help="Calculs nommés que le modèle doit réutiliser tels quels (ex. chiffre d’affaires = SUM(amount) sur les commandes payées).">
@@ -205,11 +204,11 @@ export default function RulesPage() {
                   <Field label="Description" wide><input value={m.description} onChange={(e) => put({ description: e.target.value })} className={INPUT} /></Field>
                   <Field label="Synonymes (virgules)"><input value={m.synonyms} onChange={(e) => put({ synonyms: e.target.value })} className={INPUT} /></Field>
                   <Field label="Expression SQL"><input value={m.sql} placeholder="SUM(amount)" onChange={(e) => put({ sql: e.target.value })} className={MONO} /></Field>
-                  <div className="md:col-span-2"><button type="button" className={REMOVE} onClick={() => set({ metrics: without(draft.metrics, i) })}>Supprimer l’indicateur</button></div>
+                  <div className="md:col-span-2"><button type="button" className={REMOVE} onClick={() => set({ metrics: without(draft.metrics, i) })}>{t("Supprimer l’indicateur")}</button></div>
                 </div>
               );
             })}
-            <button type="button" className={ADD} onClick={() => set({ metrics: [...draft.metrics, { name: "", description: "", synonyms: "", view: "", sql: "" }] })}>+ Ajouter un indicateur</button>
+            <button type="button" className={ADD} onClick={() => set({ metrics: [...draft.metrics, { name: "", description: "", synonyms: "", view: "", sql: "" }] })}>{t("+ Ajouter un indicateur")}</button>
           </Section>
 
           <Section title="Vues sémantiques" help="Requêtes de référence que le modèle interroge comme des tables : elles appliquent une fois pour toutes les filtres métier.">
@@ -222,7 +221,7 @@ export default function RulesPage() {
                   <Field label="Description" wide><input value={w.description} onChange={(e) => put({ description: e.target.value })} className={INPUT} /></Field>
                   <Field label="Notes pour l’IA (une par ligne)" wide>
                     <textarea rows={Math.max(2, w.notes.split("\n").length)} value={w.notes} onChange={(e) => put({ notes: e.target.value })} className={INPUT}
-                      placeholder="Une ligne = une commande payée ; pour compter des clients, partir de customers." />
+                      placeholder={t("Une ligne = une commande payée ; pour compter des clients, partir de customers.")} />
                   </Field>
                   <Field label="Colonnes (une par ligne : nom : description)">
                     <textarea rows={Math.max(3, w.columns.split("\n").length)} value={w.columns} onChange={(e) => put({ columns: e.target.value })} className={MONO} />
@@ -230,11 +229,11 @@ export default function RulesPage() {
                   <Field label="SQL de la vue">
                     <textarea rows={Math.max(3, w.sql.split("\n").length)} value={w.sql} onChange={(e) => put({ sql: e.target.value })} className={MONO} spellCheck={false} />
                   </Field>
-                  <div className="md:col-span-2"><button type="button" className={REMOVE} onClick={() => set({ views: without(draft.views, i) })}>Supprimer la vue</button></div>
+                  <div className="md:col-span-2"><button type="button" className={REMOVE} onClick={() => set({ views: without(draft.views, i) })}>{t("Supprimer la vue")}</button></div>
                 </div>
               );
             })}
-            <button type="button" className={ADD} onClick={() => set({ views: [...draft.views, { name: "", description: "", synonyms: "", notes: "", columns: "", sql: "" }] })}>+ Ajouter une vue</button>
+            <button type="button" className={ADD} onClick={() => set({ views: [...draft.views, { name: "", description: "", synonyms: "", notes: "", columns: "", sql: "" }] })}>{t("+ Ajouter une vue")}</button>
           </Section>
 
           <Section title="Jointures" help="Comment relier deux tables quand la base ne déclare pas de clé étrangère : table.colonne = table.colonne.">
@@ -243,10 +242,10 @@ export default function RulesPage() {
                 <input value={a} placeholder="orders.customer_id" onChange={(e) => set({ joins: at(draft.joins, i, [e.target.value, b]) })} className={MONO} />
                 <span className="text-zinc-500">=</span>
                 <input value={b} placeholder="customers.id" onChange={(e) => set({ joins: at(draft.joins, i, [a, e.target.value]) })} className={MONO} />
-                <button type="button" className={REMOVE} onClick={() => set({ joins: without(draft.joins, i) })}>Supprimer</button>
+                <button type="button" className={REMOVE} onClick={() => set({ joins: without(draft.joins, i) })}>{t("Supprimer")}</button>
               </div>
             ))}
-            <button type="button" className={ADD} onClick={() => set({ joins: [...draft.joins, ["", ""]] })}>+ Ajouter une jointure</button>
+            <button type="button" className={ADD} onClick={() => set({ joins: [...draft.joins, ["", ""]] })}>{t("+ Ajouter une jointure")}</button>
           </Section>
         </>
       )}

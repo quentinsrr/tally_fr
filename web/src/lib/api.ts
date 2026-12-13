@@ -1,5 +1,7 @@
 // Types and calls for the Tally API. The browser talks to the API directly (CORS); its URL is inlined at build time.
 
+import { t } from "./i18n";
+
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 export type Step = { kind: string; title: string; detail: Record<string, unknown>; ms: number };
@@ -441,7 +443,7 @@ export const api = {
 };
 
 export type AskBody = { question: string; conversation_id?: string | null; clarification?: { id: string; value: string } | null;
-  sql_only?: boolean; thread?: string };
+  sql_only?: boolean; thread?: string; language?: "fr" | "en" };
 
 /** A question the server is answering (or just answered), listed by /api/runs. */
 export type LiveRun = { id: string; connection: string; thread: string; question: string; conversation_id: string | null;
@@ -450,7 +452,7 @@ export type LiveRun = { id: string; connection: string; thread: string; question
 /** Read a server-sent event stream to its result, calling back for each step. */
 async function readStream(res: Response, onStep: (step: Step) => void, onRun?: (run: LiveRun) => void): Promise<AgentResult> {
   if (!res.ok) throw await failure(res);
-  if (!res.body) throw new Error("réponse vide");
+  if (!res.body) throw new Error(t("réponse vide"));
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -475,7 +477,7 @@ async function readStream(res: Response, onStep: (step: Step) => void, onRun?: (
       index = buffer.indexOf("\n\n");
     }
   }
-  if (!done) throw new Error("le flux s'est terminé sans résultat");
+  if (!done) throw new Error(t("le flux s'est terminé sans résultat"));
   return done;
 }
 

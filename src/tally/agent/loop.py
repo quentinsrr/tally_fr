@@ -240,6 +240,7 @@ class Agent:
         clarification: dict[str, str] | None = None,
         emit: Emit | None = None,
         sql_only: bool = False,
+        steps_language: str | None = None,
     ) -> AgentResult:
         """Answer a question.
 
@@ -249,6 +250,7 @@ class Agent:
             clarification: The option chosen for a pending ambiguity (``id`` and ``value``).
             emit: Called with each event (``step``, ``done``...) as it happens, for streaming.
             sql_only: Write and check the SQL but do not run it (the user's « SQL seulement »).
+            steps_language: Language of the step titles (the user's interface); the layer's language by default.
 
         Returns:
             The result; errors are reported in it, not raised.
@@ -259,7 +261,7 @@ class Agent:
         result = AgentResult(
             conversation_id=cid, question=question.strip(), asked=question.strip(), model=self.llm.label
         )
-        sink = _Sink(result, emit, self._language())
+        sink = _Sink(result, emit, steps_language or self._language())
         resolved: dict[str, str] = {}
         for turn in turns:
             resolved.update(turn.resolved)

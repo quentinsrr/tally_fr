@@ -22,5 +22,5 @@ export function downloadCsv(name: string, columns: string[], rows: unknown[][]):
 /** A file name from the question: "chiffre-d-affaires-par-mois.csv". */
 export function fileName(question: string): string {
   const slug = question.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  return `${slug.slice(0, 60) || "resultat"}.csv`;
+  return `${slug.slice(0, 60) || "result"}.csv`;
 }

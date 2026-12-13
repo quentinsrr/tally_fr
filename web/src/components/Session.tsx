@@ -3,6 +3,7 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { api, ApiError, currentConnection, setCurrentConnection, type ConnectionSummary, type Me } from "@/lib/api";
+import { t, useLanguage } from "@/lib/i18n";
 import { LogoMark } from "./icons";
 
 type SessionValue = {
@@ -27,6 +28,7 @@ export function Session({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
   const [connection, setConnection] = useState("");
+  useLanguage(); // the login forms follow the language
 
   const load = useCallback(async () => {
     try {
@@ -56,7 +58,7 @@ export function Session({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("tally:unauthorized", onUnauthorized);
   }, [load]);
 
-  if (me === undefined) return <div className="flex min-h-screen flex-1 items-center justify-center text-[13px] text-zinc-500">Chargement…</div>;
+  if (me === undefined) return <div className="flex min-h-screen flex-1 items-center justify-center text-[13px] text-zinc-500">{t("Chargement…")}</div>;
   if (me === null) return <Login onDone={() => void load()} />;
   if (me.must_change) return <FirstPassword username={me.username} onDone={() => void load()} />;
 
@@ -79,13 +81,13 @@ export function Session({ children }: { children: ReactNode }) {
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
 
-/** The API's reasons, in French. */
+/** The API's reasons, in the interface's language. */
 export function passwordProblem(message: string): string {
-  if (message.includes("at least")) return "Au moins 12 caractères.";
-  if (message.includes("user name")) return "Le mot de passe ne doit pas contenir l’identifiant (ni être « admin »).";
-  if (message.includes("repetitive")) return "Trop répétitif : au moins 5 caractères différents.";
-  if (message.includes("differ")) return "Le nouveau mot de passe doit différer de l’actuel.";
-  if (message.includes("current password")) return "Mot de passe actuel incorrect.";
+  if (message.includes("at least")) return t("Au moins 12 caractères.");
+  if (message.includes("user name")) return t("Le mot de passe ne doit pas contenir l’identifiant (ni être « admin »).");
+  if (message.includes("repetitive")) return t("Trop répétitif : au moins 5 caractères différents.");
+  if (message.includes("differ")) return t("Le nouveau mot de passe doit différer de l’actuel.");
+  if (message.includes("current password")) return t("Mot de passe actuel incorrect.");
   return message;
 }
 
@@ -99,7 +101,7 @@ function FirstPassword({ username, onDone }: { username: string; onDone: () => v
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (next !== again) return setError("Les deux saisies diffèrent.");
+    if (next !== again) return setError(t("Les deux saisies diffèrent."));
     setBusy(true);
     setError("");
     try {
@@ -124,22 +126,22 @@ function FirstPassword({ username, onDone }: { username: string; onDone: () => v
   return (
     <div className="flex min-h-screen flex-1 items-center justify-center bg-paper px-4">
       <form onSubmit={(e) => void submit(e)} className="w-full max-w-sm rounded-xl border border-line bg-white px-7 py-8 shadow-sm">
-        <div className="text-[17px] font-semibold tracking-tight">Choisissez votre mot de passe</div>
+        <div className="text-[17px] font-semibold tracking-tight">{t("Choisissez votre mot de passe")}</div>
         <p className="mt-1 text-[12.5px] text-zinc-500">
-          {username === "admin" ? "Le compte admin a encore son mot de passe d’installation." : "Votre mot de passe est provisoire."}{" "}
-          Choisissez le vôtre pour continuer : 12 caractères au moins, sans votre identifiant.
+          {t(username === "admin" ? "Le compte admin a encore son mot de passe d’installation." : "Votre mot de passe est provisoire.")}{" "}
+          {t("Choisissez le vôtre pour continuer : 12 caractères au moins, sans votre identifiant.")}
         </p>
         <input type="text" value={username} autoComplete="username" readOnly hidden />
-        {field(username === "admin" ? "Mot de passe actuel (admin)" : "Mot de passe provisoire", current, setCurrent, "current-password")}
-        {field("Nouveau mot de passe", next, setNext, "new-password")}
-        {field("Nouveau mot de passe, une seconde fois", again, setAgain, "new-password")}
+        {field(t(username === "admin" ? "Mot de passe actuel (admin)" : "Mot de passe provisoire"), current, setCurrent, "current-password")}
+        {field(t("Nouveau mot de passe"), next, setNext, "new-password")}
+        {field(t("Nouveau mot de passe, une seconde fois"), again, setAgain, "new-password")}
         {error && <p className="mt-4 text-[13px] text-red-700">{error}</p>}
         <button type="submit" disabled={busy}
           className="mt-6 w-full rounded-md bg-ink py-2 text-[14px] font-medium text-white hover:bg-ink-soft disabled:opacity-50">
-          {busy ? "Enregistrement…" : "Enregistrer et continuer"}
+          {t(busy ? "Enregistrement…" : "Enregistrer et continuer")}
         </button>
         <button type="button" onClick={() => void api.logout().finally(() => window.location.reload())}
-          className="mt-2 w-full text-[12.5px] text-zinc-500 hover:text-zinc-800">Se déconnecter</button>
+          className="mt-2 w-full text-[12.5px] text-zinc-500 hover:text-zinc-800">{t("Se déconnecter")}</button>
       </form>
     </div>
   );
@@ -161,12 +163,12 @@ function Login({ onDone }: { onDone: () => void }) {
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 401
-          ? "Identifiant ou mot de passe incorrect."
+          ? t("Identifiant ou mot de passe incorrect.")
           : err instanceof ApiError && err.status === 429
-            ? "Trop d’essais manqués : réessayez dans 15 minutes."
+            ? t("Trop d’essais manqués : réessayez dans 15 minutes.")
             : err instanceof ApiError && err.status === 503
-              ? "L’annuaire de l’établissement ne répond pas : réessayez dans un instant, ou prévenez l’administrateur."
-              : `Connexion impossible : ${err instanceof Error ? err.message : String(err)}`,
+              ? t("L’annuaire de l’établissement ne répond pas : réessayez dans un instant, ou prévenez l’administrateur.")
+              : t("Connexion impossible : {reason}", { reason: err instanceof Error ? err.message : String(err) }),
       );
     } finally {
       setBusy(false);
@@ -180,25 +182,25 @@ function Login({ onDone }: { onDone: () => void }) {
           <span className="flex size-9 items-center justify-center rounded-lg bg-ink text-white"><LogoMark width={22} height={22} /></span>
           <div>
             <div className="text-[18px] font-semibold tracking-tight">Tally</div>
-            <div className="text-[12px] text-zinc-500">Connexion</div>
+            <div className="text-[12px] text-zinc-500">{t("Connexion")}</div>
           </div>
         </div>
         {(
           <>
             <label className="block text-[12.5px] font-medium text-zinc-700">
-              Identifiant
+              {t("Identifiant")}
               <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required
                 className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 text-[14px] outline-none focus:border-zinc-500" />
             </label>
             <label className="mt-4 block text-[12.5px] font-medium text-zinc-700">
-              Mot de passe
+              {t("Mot de passe")}
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required
                 className="mt-1 w-full rounded-md border border-zinc-300 px-3 py-2 text-[14px] outline-none focus:border-zinc-500" />
             </label>
             {error && <p className="mt-4 text-[13px] text-red-700">{error}</p>}
             <button type="submit" disabled={busy}
               className="mt-6 w-full rounded-md bg-ink py-2 text-[14px] font-medium text-white hover:bg-ink-soft disabled:opacity-50">
-              {busy ? "Connexion…" : "Se connecter"}
+              {t(busy ? "Connexion…" : "Se connecter")}
             </button>
           </>
         )}
@@ -207,8 +209,12 @@ function Login({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** Remounts its content when another database is chosen, so every page loads that database's data afresh. */
+/**
+ * Remounts its content when another database or language is chosen, so every page loads that database's data afresh
+ * and shows its text in that language (the questions in progress go on, in <Runs> above).
+ */
 export function PerDatabase({ children }: { children: ReactNode }) {
   const { connection } = useSession();
-  return <Fragment key={connection}>{children}</Fragment>;
+  const { language } = useLanguage();
+  return <Fragment key={`${connection}:${language}`}>{children}</Fragment>;
 }

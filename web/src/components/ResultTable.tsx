@@ -1,4 +1,5 @@
 import { formatValue, humanize } from "@/lib/format";
+import { t, tn } from "@/lib/i18n";
 
 export function ResultTable({ columns, rows, rowCount, truncated }: { columns: string[]; rows: unknown[][]; rowCount: number; truncated: boolean }) {
   const shown = rows.slice(0, 100);
@@ -30,9 +31,9 @@ export function ResultTable({ columns, rows, rowCount, truncated }: { columns: s
         </table>
       </div>
       <div className="border-t border-line px-3 py-1.5 text-[11.5px] text-zinc-500">
-        {rowCount.toLocaleString("fr-FR")} ligne{rowCount > 1 ? "s" : ""}
-        {rowCount > shown.length && `, ${shown.length} premières affichées`}
-        {truncated && " · tronqué par la limite de lignes"}
+        {tn(rowCount, "{n} ligne", "{n} lignes")}
+        {rowCount > shown.length && t(", {n} premières affichées", { n: shown.length })}
+        {truncated && t(" · tronqué par la limite de lignes")}
       </div>
     </div>
   );

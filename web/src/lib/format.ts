@@ -1,3 +1,5 @@
+import { t } from "./i18n";
+
 export function cn(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(" ");
 }
@@ -61,5 +63,5 @@ export function ms(value: number | null | undefined): string {
 }
 
 export function shortModel(label: string): string {
-  return label.replace(/^openrouter\//, "").replace(/^fake\/demo$/, "modèle de démo hors ligne");
+  return label.replace(/^openrouter\//, "").replace(/^fake\/demo$/, t("modèle de démo hors ligne"));
 }

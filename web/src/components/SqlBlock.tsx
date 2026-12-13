@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import { cn } from "@/lib/format";
+import { t } from "@/lib/i18n";
 
 const KEYWORDS = new Set(
   (
@@ -56,7 +57,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
         <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">SQL</span>
         {views.length > 0 && (
           <span className="text-[11px] text-zinc-500">
-            vue{views.length > 1 ? "s" : ""} sémantique{views.length > 1 ? "s" : ""}{" "}
+            {t(views.length > 1 ? "vues sémantiques" : "vue sémantique")}{" "}
             {views.map((v) => (
               <code key={v} className="rounded bg-tally-soft px-1 text-tally">{v}</code>
             ))}
@@ -69,7 +70,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
               onClick={() => setExplain((v) => !v)}
               className={cn("rounded px-2 py-0.5 text-[12px] font-medium", explain ? "bg-ink text-white" : "text-zinc-600 hover:bg-zinc-200/70")}
             >
-              Expliquer
+              {t("Expliquer")}
             </button>
           )}
           {expandedSql && expandedSql !== sql && (
@@ -78,7 +79,7 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
               onClick={() => setExpanded((v) => !v)}
               className={cn("rounded px-2 py-0.5 text-[12px] font-medium", expanded ? "bg-ink text-white" : "text-zinc-600 hover:bg-zinc-200/70")}
             >
-              {expanded ? "Tel qu'écrit" : "Tel qu'exécuté"}
+              {t(expanded ? "Tel qu'écrit" : "Tel qu'exécuté")}
             </button>
           )}
           <button
@@ -90,14 +91,14 @@ export function SqlBlock({ sql, expandedSql, views = [], explanation, plan, assu
             }}
             className="rounded px-2 py-0.5 text-[12px] font-medium text-zinc-600 hover:bg-zinc-200/70"
           >
-            {copied ? "Copié" : "Copier"}
+            {t(copied ? "Copié" : "Copier")}
           </button>
         </div>
       </div>
       {explain && (
         <div className="space-y-1.5 border-b border-line bg-amber-50/40 px-4 py-3 text-[13.5px] leading-relaxed text-zinc-700">
           {explanation && <p>{explanation}</p>}
-          {plan && <p className="text-zinc-500"><span className="font-medium text-zinc-600">Plan: </span>{plan}</p>}
+          {plan && <p className="text-zinc-500"><span className="font-medium text-zinc-600">{t("Plan : ")}</span>{plan}</p>}
           {assumptions.length > 0 && (
             <ul className="list-disc pl-5 text-zinc-500">
               {assumptions.map((a) => <li key={a}>{a}</li>)}

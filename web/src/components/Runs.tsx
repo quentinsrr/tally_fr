@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { api, askStream, cancelRun, followRun, storedResult, type AgentResult, type AskBody, type Step } from "@/lib/api";
+import { language, t } from "@/lib/i18n";
 import { useSession } from "./Session";
 import type { Turn } from "./TurnView";
 
@@ -53,7 +54,7 @@ function announce(question: string, ok: boolean) {
   unread.count += 1;
   document.title = `(${unread.count}) ${unread.title}`;
   if ("Notification" in window && Notification.permission === "granted")
-    new Notification(ok ? "Réponse prête" : "Question terminée sans réponse", { body: question, tag: "tally" });
+    new Notification(t(ok ? "Réponse prête" : "Question terminée sans réponse"), { body: question, tag: "tally" });
 }
 function seen() {
   if (document.hidden || unread.count === 0) return;
@@ -145,7 +146,7 @@ export function Runs({ children }: { children: ReactNode }) {
   );
   const fail = useCallback(
     (key: string, id: string, error: unknown) =>
-      patchTurn(key, id, (turn) => ({ ...turn, error: `La requête a échoué : ${error instanceof Error ? error.message : String(error)}` })),
+      patchTurn(key, id, (turn) => ({ ...turn, error: t("La requête a échoué : {reason}", { reason: error instanceof Error ? error.message : String(error) }) })),
     [patchTurn],
   );
   const onStep = useCallback(
@@ -165,7 +166,7 @@ export function Runs({ children }: { children: ReactNode }) {
           saveWaiting();
         };
         if (stopped.current.has(id)) return drop();
-        await acquire(() => patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, waitStep("En attente : d’autres questions sont en cours")] })));
+        await acquire(() => patchTurn(key, id, (turn) => ({ ...turn, steps: [...turn.steps, waitStep(t("En attente : d’autres questions sont en cours"))] })));
         drop();
         if (stopped.current.has(id)) return release();
         try {
@@ -177,7 +178,7 @@ export function Runs({ children }: { children: ReactNode }) {
             conversationIds.current[key] = run.conversation_id;
             patchThread(key, (t) => ({ ...t, conversationId: run.conversation_id }));
           };
-          const result = await askStream(body, onStep(key, id), item.connection, started);
+          const result = await askStream({ ...body, language: language() }, onStep(key, id), item.connection, started);
           if (!stopped.current.has(id)) finish(key, id, result);
         } catch (error) {
           fail(key, id, error);
@@ -185,7 +186,7 @@ export function Runs({ children }: { children: ReactNode }) {
           release();
         }
       });
-      if (queued) patchTurn(key, id, (turn) => ({ ...turn, steps: [waitStep("En attente de la question précédente de cette conversation"), ...turn.steps] }));
+      if (queued) patchTurn(key, id, (turn) => ({ ...turn, steps: [waitStep(t("En attente de la question précédente de cette conversation")), ...turn.steps] }));
     },
     [acquire, chain, fail, finish, onStep, patchThread, patchTurn, release],
   );

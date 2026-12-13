@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useSession } from "@/components/Session";
 import { api, type ConnectionForm, type ConnectionSummary, type ConnectionTest, type DataAccess } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { t, tn } from "@/lib/i18n";
 
 const PORTS = { oracle: 1521, postgres: 5432 } as const;
 const NEW: ConnectionForm = { id: "", name: "", dialect: "oracle", host: "", port: null, database: "", username: "", password: "", data_schema: "", extra_schemas: "",
@@ -75,7 +76,7 @@ export default function DatabasesPage() {
     try {
       if (editing) await api.updateConnection(editing.id, form);
       else await api.createConnection(form);
-      setMessage({ ok: true, text: `Base « ${form.name} » enregistrée.${editing ? "" : " Ouvrez-la aux utilisateurs dans l’écran Utilisateurs."}` });
+      setMessage({ ok: true, text: t(editing ? "Base « {name} » enregistrée." : "Base « {name} » enregistrée. Ouvrez-la aux utilisateurs dans l’écran Utilisateurs.", { name: form.name }) });
       setForm(null);
       load();
       refresh(); // the database selector of the sidebar
@@ -87,10 +88,10 @@ export default function DatabasesPage() {
   };
 
   const remove = async (item: ConnectionSummary) => {
-    if (!window.confirm(`Supprimer la base « ${item.name} » ? Sa couche sémantique, son historique et les accès des utilisateurs seront perdus.`)) return;
+    if (!window.confirm(t("Supprimer la base « {name} » ? Sa couche sémantique, son historique et les accès des utilisateurs seront perdus.", { name: item.name }))) return;
     try {
       await api.deleteConnection(item.id);
-      setMessage({ ok: true, text: `Base « ${item.name} » supprimée.` });
+      setMessage({ ok: true, text: t("Base « {name} » supprimée.", { name: item.name }) });
       if (editing?.id === item.id) setForm(null);
       load();
       refresh();
@@ -99,20 +100,19 @@ export default function DatabasesPage() {
     }
   };
 
-  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">Réservé aux administrateurs.</p>;
+  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">{t("Réservé aux administrateurs.")}</p>;
 
   return (
     <div className="space-y-6 px-8 py-6">
       <header className="flex items-start gap-4">
         <div>
-          <h1 className="text-[17px] font-semibold tracking-tight">Bases de données</h1>
+          <h1 className="text-[17px] font-semibold tracking-tight">{t("Bases de données")}</h1>
           <p className="max-w-3xl text-[12.5px] text-zinc-500">
-            Les bases que Tally peut interroger. Utilisez un compte en lecture seule (droit SELECT uniquement) : Tally vérifie et
-            n’exécute que des lectures, le compte est la dernière protection. Les mots de passe sont chiffrés et jamais réaffichés.
+            {t("Les bases que Tally peut interroger. Utilisez un compte en lecture seule (droit SELECT uniquement) : Tally vérifie et n’exécute que des lectures, le compte est la dernière protection. Les mots de passe sont chiffrés et jamais réaffichés.")}
           </p>
         </div>
         <button type="button" onClick={() => open(null)} className="ml-auto shrink-0 rounded-md bg-ink px-3 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft">
-          Ajouter une base
+          {t("Ajouter une base")}
         </button>
       </header>
       {message && (
@@ -123,30 +123,30 @@ export default function DatabasesPage() {
         <table className="w-full text-left text-[13px]">
           <thead className="bg-zinc-50 text-[11.5px] text-zinc-500">
             <tr>
-              <th className="px-3 py-2 font-semibold">Base</th>
-              <th className="px-3 py-2 font-semibold">Type</th>
-              <th className="px-3 py-2 font-semibold">Serveur</th>
-              <th className="px-3 py-2 font-semibold">Compte · schéma</th>
-              <th className="px-3 py-2 font-semibold">Couche sémantique</th>
+              <th className="px-3 py-2 font-semibold">{t("Base")}</th>
+              <th className="px-3 py-2 font-semibold">{t("Type")}</th>
+              <th className="px-3 py-2 font-semibold">{t("Serveur")}</th>
+              <th className="px-3 py-2 font-semibold">{t("Compte · schéma")}</th>
+              <th className="px-3 py-2 font-semibold">{t("Couche sémantique")}</th>
               <th className="px-3 py-2" />
             </tr>
           </thead>
           <tbody>
-            {list.length === 0 && <tr><td colSpan={6} className="px-3 py-4 text-zinc-500">Aucune base : cliquez sur « Ajouter une base ».</td></tr>}
+            {list.length === 0 && <tr><td colSpan={6} className="px-3 py-4 text-zinc-500">{t("Aucune base : cliquez sur « Ajouter une base ».")}</td></tr>}
             {list.map((c) => (
               <tr key={c.id} className={cn("border-t border-line", editing?.id === c.id && form && "bg-amber-50/40")}>
                 <td className="px-3 py-2"><div className="font-medium">{c.name}</div><div className="font-mono text-[11.5px] text-zinc-500">{c.id}</div></td>
                 <td className="px-3 py-2">{c.dialect === "oracle" ? "Oracle" : "PostgreSQL"}</td>
                 <td className="px-3 py-2 font-mono text-[12px]">{c.host}:{c.port}/{c.database}</td>
                 <td className="px-3 py-2 font-mono text-[12px]">{c.username} · {[c.data_schema, ...(c.extra_schemas ?? [])].join(", ")}</td>
-                <td className="px-3 py-2 text-[12.5px]">{c.has_layer ? "oui" : <span className="text-amber-700">pas encore</span>}</td>
+                <td className="px-3 py-2 text-[12.5px]">{c.has_layer ? t("oui") : <span className="text-amber-700">{t("pas encore")}</span>}</td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
-                  <Link href={`/bases/${c.id}`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Tables</Link>
-                  <Link href={`/bases/${c.id}/regles`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Règles et vocabulaire</Link>
-                  <Link href={`/bases/${c.id}/couche`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Couche sémantique</Link>
-                  <Link href={`/bases/${c.id}/evaluation`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Évaluation</Link>
-                  <button type="button" onClick={() => open(c)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">Modifier</button>
-                  <button type="button" onClick={() => void remove(c)} className="rounded px-2 py-1 text-[12px] text-red-700 hover:bg-red-50">Supprimer</button>
+                  <Link href={`/bases/${c.id}`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">{t("Tables")}</Link>
+                  <Link href={`/bases/${c.id}/regles`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">{t("Règles et vocabulaire")}</Link>
+                  <Link href={`/bases/${c.id}/couche`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">{t("Couche sémantique")}</Link>
+                  <Link href={`/bases/${c.id}/evaluation`} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">{t("Évaluation")}</Link>
+                  <button type="button" onClick={() => open(c)} className="rounded px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100">{t("Modifier")}</button>
+                  <button type="button" onClick={() => void remove(c)} className="rounded px-2 py-1 text-[12px] text-red-700 hover:bg-red-50">{t("Supprimer")}</button>
                 </td>
               </tr>
             ))}
@@ -156,9 +156,9 @@ export default function DatabasesPage() {
 
       {form && (
         <form onSubmit={(e) => void save(e)} className="max-w-3xl rounded-lg border border-line bg-white px-5 py-4">
-          <h2 className="mb-3 text-[13px] font-semibold">{editing ? `Modifier « ${editing.name} »` : "Nouvelle base"}</h2>
+          <h2 className="mb-3 text-[13px] font-semibold">{editing ? t("Modifier « {name} »", { name: editing.name }) : t("Nouvelle base")}</h2>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Nom affiché"><input required value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Séjours CHU" className={INPUT} /></Field>
+            <Field label="Nom affiché"><input required value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder={t("Séjours CHU")} className={INPUT} /></Field>
             <Field label="Identifiant (définitif)">
               <input required value={form.id} disabled={!!editing} onChange={(e) => set({ id: e.target.value })} pattern="[a-z0-9][a-z0-9_\-]{0,39}" className={cn(INPUT, "font-mono")} />
             </Field>
@@ -169,7 +169,7 @@ export default function DatabasesPage() {
               </select>
             </Field>
             <div className="grid grid-cols-[1fr_7rem] gap-2">
-              <Field label="Serveur"><input required value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="db.exemple.local" className={INPUT} /></Field>
+              <Field label="Serveur"><input required value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder={t("db.exemple.local")} className={INPUT} /></Field>
               <Field label="Port"><input type="number" value={form.port ?? ""} placeholder={String(PORTS[form.dialect])}
                 onChange={(e) => set({ port: e.target.value ? Number(e.target.value) : null })} className={INPUT} /></Field>
             </div>
@@ -189,37 +189,37 @@ export default function DatabasesPage() {
           </div>
 
           <fieldset className="mt-4 rounded-md border border-line px-3 py-2">
-            <legend className="px-1 text-[12px] font-medium text-zinc-600">Ce que Tally peut faire des données</legend>
+            <legend className="px-1 text-[12px] font-medium text-zinc-600">{t("Ce que Tally peut faire des données")}</legend>
             {ACCESS.map(([key, label, help]) => (
               <label key={key} className="flex items-start gap-2 py-1 text-[13px]">
                 <input type="checkbox" className="mt-0.5" checked={form.data_access.includes(key)}
                   onChange={(e) => set({ data_access: e.target.checked ? [...form.data_access, key] : form.data_access.filter((a) => a !== key) })} />
-                <span><span className="font-medium text-zinc-800">{label}</span> <span className="text-zinc-500">— {help}</span></span>
+                <span><span className="font-medium text-zinc-800">{t(label)}</span> <span className="text-zinc-500">— {t(help)}</span></span>
               </label>
             ))}
-            {form.data_access.length === 0 && <p className="text-[12px] text-sky-800">Tout décoché : générateur de SQL pur, seul le schéma est lu.</p>}
+            {form.data_access.length === 0 && <p className="text-[12px] text-sky-800">{t("Tout décoché : générateur de SQL pur, seul le schéma est lu.")}</p>}
           </fieldset>
 
           {test && (
             <div className={cn("mt-4 rounded-md px-3 py-2 text-[13px]", test.ok ? (test.warnings?.length ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800") : "bg-red-50 text-red-800")}>
               {test.ok ? (
                 <>
-                  <div className="font-medium">Connexion réussie : {test.tables?.length ?? 0} table{(test.tables?.length ?? 0) > 1 ? "s" : ""} visible{(test.tables?.length ?? 0) > 1 ? "s" : ""}.</div>
+                  <div className="font-medium">{tn(test.tables?.length ?? 0, "Connexion réussie : {n} table visible.", "Connexion réussie : {n} tables visibles.")}</div>
                   {!!test.tables?.length && <div className="mt-1 font-mono text-[11.5px] opacity-80">{test.tables.slice(0, 30).join(", ")}{test.tables.length > 30 ? "…" : ""}</div>}
                   {test.warnings?.map((w) => <div key={w} className="mt-1.5">⚠ {w}</div>)}
                 </>
               ) : (
-                <><span className="font-medium">Échec de la connexion :</span> {test.error}</>
+                <><span className="font-medium">{t("Échec de la connexion :")}</span> {test.error}</>
               )}
             </div>
           )}
 
           <div className="mt-4 flex gap-2">
             <button type="button" disabled={busy} onClick={() => void runTest()} className="rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[13px] font-medium hover:border-zinc-500 disabled:opacity-50">
-              {busy ? "…" : "Tester la connexion"}
+              {busy ? "…" : t("Tester la connexion")}
             </button>
-            <button type="submit" disabled={busy} className="rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft disabled:opacity-50">Enregistrer</button>
-            <button type="button" onClick={() => setForm(null)} className="rounded-md px-3 py-1.5 text-[13px] text-zinc-600 hover:bg-zinc-100">Annuler</button>
+            <button type="submit" disabled={busy} className="rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft disabled:opacity-50">{t("Enregistrer")}</button>
+            <button type="button" onClick={() => setForm(null)} className="rounded-md px-3 py-1.5 text-[13px] text-zinc-600 hover:bg-zinc-100">{t("Annuler")}</button>
           </div>
         </form>
       )}
@@ -230,5 +230,5 @@ export default function DatabasesPage() {
 const INPUT = "mt-1 w-full rounded-md border border-zinc-300 bg-white px-2.5 py-1.5 text-[13.5px] disabled:bg-zinc-100";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <label className="block text-[12.5px] text-zinc-700">{label}{children}</label>;
+  return <label className="block text-[12.5px] text-zinc-700">{t(label)}{children}</label>;
 }

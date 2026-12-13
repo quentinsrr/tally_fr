@@ -52,6 +52,17 @@ def test_ask_stream_sends_steps_then_the_result(client: TestClient) -> None:
     assert events[-1][0] == "done" and events[-1][1]["status"] == "answered"
 
 
+def test_step_titles_follow_the_interface_language(client: TestClient) -> None:
+    def titles(body: dict[str, object]) -> list[str]:
+        events = sse_events(client.post("/api/ask/stream", json=body).text)
+        return [str(data["title"]) for event, data in events if event == "step"]
+
+    english, french = titles({"question": HERO}), titles({"question": HERO, "language": "fr"})
+    assert any(" rows in " in t for t in english)  # the demo layer is in English
+    assert any(" lignes en " in t for t in french) and english != french
+    assert client.post("/api/ask", json={"question": HERO, "language": "de"}).status_code == 422
+
+
 def test_follow_up_conversation_and_history(client: TestClient) -> None:
     first = client.post("/api/ask", json={"question": HERO}).json()
     follow = client.post(

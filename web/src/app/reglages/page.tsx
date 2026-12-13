@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSession } from "@/components/Session";
 import { api, type EditableSettings, type ServerSettings } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { locale, t } from "@/lib/i18n";
 
 type Key = keyof EditableSettings;
 type FieldDef = { key: Key; label: string; help: string; kind: "model" | "number" | "choice"; unit?: string;
@@ -79,7 +80,7 @@ export default function SettingsPage() {
     if (!state) return;
     const field = (k: Key) => SECTIONS.flatMap((s) => s.fields).find((f) => f.key === k);
     const changes = Object.fromEntries(changed.map((k) => [k, field(k)?.kind === "number" ? Number(draft[k]) : draft[k]]));
-    void submit(changes, "Réglages enregistrés. Les prochaines questions les utilisent.");
+    void submit(changes, t("Réglages enregistrés. Les prochaines questions les utilisent."));
   };
 
   const backup = async () => {
@@ -87,7 +88,7 @@ export default function SettingsPage() {
     try {
       const result = await api.backupNow();
       setState((s) => (s ? { ...s, backups: result.backups } : s));
-      setMessage({ ok: true, text: `Sauvegarde créée : ${result.name}` });
+      setMessage({ ok: true, text: t("Sauvegarde créée : {name}", { name: result.name }) });
     } catch (e) {
       setMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -95,56 +96,55 @@ export default function SettingsPage() {
     }
   };
 
-  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">Réservé aux administrateurs.</p>;
+  if (me.role !== "admin") return <p className="px-8 py-6 text-[13px] text-zinc-500">{t("Réservé aux administrateurs.")}</p>;
   const https = typeof window !== "undefined" && window.location.protocol === "https:";
 
   return (
     <div className="max-w-4xl space-y-5 px-8 py-6">
       <header>
-        <h1 className="text-[17px] font-semibold tracking-tight">Réglages</h1>
+        <h1 className="text-[17px] font-semibold tracking-tight">{t("Réglages")}</h1>
         <p className="text-[12.5px] text-zinc-500">
-          Valables pour toutes les bases. Ils remplacent ceux du fichier de configuration du serveur (.env), que l’on retrouve
-          avec « rétablir ». Les adresses, mots de passe et clés restent dans les fichiers du serveur.
+          {t("Valables pour toutes les bases. Ils remplacent ceux du fichier de configuration du serveur (.env), que l’on retrouve avec « rétablir ». Les adresses, mots de passe et clés restent dans les fichiers du serveur.")}
         </p>
       </header>
       {message && <div className={cn("rounded-md px-3 py-2 text-[13px]", message.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>{message.text}</div>}
-      {!state ? <p className="text-[13px] text-zinc-500">Chargement…</p> : (
+      {!state ? <p className="text-[13px] text-zinc-500">{t("Chargement…")}</p> : (
         <>
           {SECTIONS.map((section) => (
             <section key={section.title} className="rounded-lg border border-line bg-white">
-              <h2 className="border-b border-line px-4 py-2 text-[13px] font-semibold">{section.title}</h2>
+              <h2 className="border-b border-line px-4 py-2 text-[13px] font-semibold">{t(section.title)}</h2>
               {section.fields.map((f) => {
                 const overridden = state.overridden.includes(f.key);
                 const models = state.models ?? [];
                 return (
                   <div key={f.key} className="grid grid-cols-[220px_1fr] gap-4 border-t border-line px-4 py-3 first-of-type:border-0">
                     <div>
-                      <div className="text-[13px] font-medium">{f.label}</div>
-                      <div className="text-[11.5px] text-zinc-500">{f.help}</div>
+                      <div className="text-[13px] font-medium">{t(f.label)}</div>
+                      <div className="text-[11.5px] text-zinc-500">{t(f.help)}</div>
                     </div>
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         {f.kind === "choice" ? (
                           <select value={draft[f.key]} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={INPUT}>
-                            {f.choices?.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                            {f.choices?.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
                           </select>
                         ) : f.kind === "model" && models.length > 0 ? (
                           <select value={draft[f.key]} onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={INPUT}>
-                            {f.key === "llm_answer_model" && <option value="">(le même que pour le SQL)</option>}
+                            {f.key === "llm_answer_model" && <option value="">{t("(le même que pour le SQL)")}</option>}
                             {[...new Set([...models, draft[f.key]].filter(Boolean))].map((m) => <option key={m} value={m}>{m}</option>)}
                           </select>
                         ) : (
                           <input type={f.kind === "number" ? "number" : "text"} value={draft[f.key]}
                             onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })} className={INPUT} />
                         )}
-                        {f.unit && <span className="text-[12px] text-zinc-500">{f.unit}</span>}
+                        {f.unit && <span className="text-[12px] text-zinc-500">{t(f.unit)}</span>}
                       </div>
                       <div className="text-[11.5px] text-zinc-400">
                         {overridden ? (
-                          <>modifié ici · .env : {text(state.defaults[f.key]) || "(vide)"}{" "}
+                          <>{t("modifié ici · .env : {value}", { value: text(state.defaults[f.key]) || t("(vide)") })}{" "}
                             <button type="button" disabled={busy} className="underline hover:text-zinc-700"
-                              onClick={() => void submit({ [f.key]: null }, "Valeur du fichier .env rétablie.")}>rétablir</button></>
-                        ) : "valeur du fichier .env"}
+                              onClick={() => void submit({ [f.key]: null }, t("Valeur du fichier .env rétablie."))}>{t("rétablir")}</button></>
+                        ) : t("valeur du fichier .env")}
                       </div>
                     </div>
                   </div>
@@ -154,11 +154,11 @@ export default function SettingsPage() {
           ))}
           {state.provider === "ollama" && state.loaded && (
             <p className="text-[12px] text-zinc-600">
-              {state.loaded.length === 0 ? "Aucun modèle chargé en ce moment (il se charge à la première question)." : state.loaded.map((m) => (
+              {state.loaded.length === 0 ? t("Aucun modèle chargé en ce moment (il se charge à la première question).") : state.loaded.map((m) => (
                 <span key={m.name} className="mr-4">
                   {m.name} : <span className={m.gpu_percent >= 100 ? "text-emerald-800" : m.gpu_percent > 0 ? "text-amber-800" : "text-zinc-800"}>
-                    {m.gpu_percent >= 100 ? "100 % carte graphique" : m.gpu_percent > 0 ? `${m.gpu_percent} % carte graphique, le reste sur le processeur` : "processeur seul"}
-                  </span> · {(m.size / 1e9).toFixed(1)} Go · contexte {m.context.toLocaleString("fr-FR")}
+                    {m.gpu_percent >= 100 ? t("100 % carte graphique") : m.gpu_percent > 0 ? t("{n} % carte graphique, le reste sur le processeur", { n: m.gpu_percent }) : t("processeur seul")}
+                  </span> · {t("{size} Go · contexte {context}", { size: (m.size / 1e9).toFixed(1), context: m.context.toLocaleString(locale()) })}
                 </span>
               ))}
             </p>
@@ -166,66 +166,65 @@ export default function SettingsPage() {
           {state.queue && (
             <div className="text-[12px] text-zinc-600">
               <p>
-                File du modèle : {state.queue.waiting.length} en attente,{" "}
-                {state.queue.hosts.map((h) => `${h.host.replace(/^https?:\/\//, "")} ${h.running}/${state.queue!.slots || "∞"}`).join(" · ") || "aucune question encore"}
+                {t("File du modèle : {n} en attente,", { n: state.queue.waiting.length })}{" "}
+                {state.queue.hosts.map((h) => `${h.host.replace(/^https?:\/\//, "")} ${h.running}/${state.queue!.slots || "∞"}`).join(" · ") || t("aucune question encore")}
                 {(state.queue.counts.refused || state.queue.counts.timeout || state.queue.counts.memory) ? (
                   <span className="text-amber-800">
-                    {" "}· refusées {state.queue.counts.refused ?? 0}, attente dépassée {state.queue.counts.timeout ?? 0}, mémoire GPU {state.queue.counts.memory ?? 0}
+                    {" "}· {t("refusées {refused}, attente dépassée {timeout}, mémoire GPU {memory}", { refused: state.queue.counts.refused ?? 0, timeout: state.queue.counts.timeout ?? 0, memory: state.queue.counts.memory ?? 0 })}
                   </span>
                 ) : null}
               </p>
               {state.queue.history.length > 0 && (
                 <p>
-                  Derniers appels : attente médiane{" "}
+                  {t("Derniers appels : attente médiane")}{" "}
                   {[...state.queue.history].map((c) => c.wait_s).sort((a, b) => a - b)[Math.floor(state.queue.history.length / 2)].toFixed(1)} s,
-                  durée médiane{" "}
+                  {t("durée médiane")}{" "}
                   {[...state.queue.history].map((c) => c.run_s ?? 0).sort((a, b) => a - b)[Math.floor(state.queue.history.length / 2)].toFixed(1)} s
-                  {" "}({state.queue.history.length} appels)
+                  {" "}({t("{n} appels", { n: state.queue.history.length })})
                 </p>
               )}
             </div>
           )}
           {(state.provider === "ollama" || state.provider === "vllm") && state.models === null && (
-            <p className="text-[12px] text-amber-800">{state.provider === "vllm" ? "vLLM" : "Ollama"} ne répond pas : la liste des modèles n’est pas disponible.</p>
+            <p className="text-[12px] text-amber-800">{t("{server} ne répond pas : la liste des modèles n’est pas disponible.", { server: state.provider === "vllm" ? "vLLM" : "Ollama" })}</p>
           )}
           <div className="flex justify-end">
             <button type="button" disabled={busy || changed.length === 0} onClick={save}
               className="rounded-md bg-ink px-4 py-1.5 text-[13px] font-medium text-white hover:bg-ink-soft disabled:bg-zinc-300">
-              {changed.length ? `Enregistrer (${changed.length})` : "Aucune modification"}
+              {changed.length ? t("Enregistrer ({n})", { n: changed.length }) : t("Aucune modification")}
             </button>
           </div>
 
           <section className="rounded-lg border border-line bg-white">
-            <h2 className="border-b border-line px-4 py-2 text-[13px] font-semibold">Sécurité du serveur</h2>
+            <h2 className="border-b border-line px-4 py-2 text-[13px] font-semibold">{t("Sécurité du serveur")}</h2>
             <ul className="space-y-1.5 px-4 py-3 text-[12.5px]">
               <li className={https ? "text-emerald-800" : "text-amber-800"}>
-                {https ? "✓ Accès en HTTPS." : "⚠ Accès sans HTTPS : à réserver au poste local. Pour un serveur partagé, voir docs/deploiement.md."}
+                {t(https ? "✓ Accès en HTTPS." : "⚠ Accès sans HTTPS : à réserver au poste local. Pour un serveur partagé, voir docs/deploiement.md.")}
               </li>
               <li className={state.server.cookie_secure ? "text-emerald-800" : https ? "text-amber-800" : "text-zinc-600"}>
-                {state.server.cookie_secure ? "✓ Cookie de session réservé au HTTPS (TALLY_COOKIE_SECURE=true)."
-                  : "Cookie de session envoyé aussi en HTTP : mettre TALLY_COOKIE_SECURE=true dans le .env dès que l’accès est en HTTPS."}
+                {t(state.server.cookie_secure ? "✓ Cookie de session réservé au HTTPS (TALLY_COOKIE_SECURE=true)."
+                  : "Cookie de session envoyé aussi en HTTP : mettre TALLY_COOKIE_SECURE=true dans le .env dès que l’accès est en HTTPS.")}
               </li>
-              <li className="text-zinc-600">Clé de chiffrement des mots de passe des bases : {state.server.secret_key}. Elle n’est pas dans les sauvegardes : la garder à part.</li>
+              <li className="text-zinc-600">{t("Clé de chiffrement des mots de passe des bases : {key}. Elle n’est pas dans les sauvegardes : la garder à part.", { key: state.server.secret_key })}</li>
             </ul>
           </section>
 
           <section className="rounded-lg border border-line bg-white">
             <div className="flex items-center border-b border-line px-4 py-2">
-              <h2 className="text-[13px] font-semibold">Sauvegardes</h2>
+              <h2 className="text-[13px] font-semibold">{t("Sauvegardes")}</h2>
               <button type="button" disabled={busy} onClick={() => void backup()}
-                className="ml-auto rounded-md border border-zinc-300 px-3 py-1 text-[12.5px] hover:border-zinc-500 disabled:opacity-50">Sauvegarder maintenant</button>
+                className="ml-auto rounded-md border border-zinc-300 px-3 py-1 text-[12.5px] hover:border-zinc-500 disabled:opacity-50">{t("Sauvegarder maintenant")}</button>
             </div>
             <p className="px-4 pt-2 text-[12px] text-zinc-500">
-              Connexions, couches et leurs versions, comptes, historique. Une copie est faite à chaque démarrage ; les 30 dernières
-              sont gardées dans instance/backups (à recopier sur une autre machine). Restauration, application arrêtée :
+              {t("Connexions, couches et leurs versions, comptes, historique. Une copie est faite à chaque démarrage ; les 30 dernières sont gardées dans instance/backups (à recopier sur une autre machine). Restauration, application arrêtée :")}
               <code className="ml-1 rounded bg-zinc-100 px-1">./tally.sh restaurer instance/backups/…</code>
             </p>
             <ul className="px-4 py-2 font-mono text-[12px]">
-              {state.backups.length === 0 ? <li className="font-sans text-zinc-500">Aucune sauvegarde.</li> : state.backups.slice(0, 10).map((b) => (
+              {state.backups.length === 0 ? <li className="font-sans text-zinc-500">{t("Aucune sauvegarde.")}</li> : state.backups.slice(0, 10).map((b) => (
                 <li key={b.name} className="flex gap-4 py-0.5">
                   <span>{b.name}</span>
-                  <span className="text-zinc-500">{Math.ceil(b.size / 1024)} Ko</span>
-                  <span className="text-zinc-500">{new Date(b.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</span>
+                  <span className="text-zinc-500">{t("{n} Ko", { n: Math.ceil(b.size / 1024) })}</span>
+                  <span className="text-zinc-500">{new Date(b.created_at).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" })}</span>
                 </li>
               ))}
             </ul>

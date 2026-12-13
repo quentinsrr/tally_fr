@@ -1,5 +1,6 @@
 import type { Step } from "@/lib/api";
 import { cn, ms } from "@/lib/format";
+import { t } from "@/lib/i18n";
 
 const LABELS: Record<string, string> = {
   retrieval: "Schéma",
@@ -38,7 +39,7 @@ export function StepTimeline({ steps, running }: { steps: Step[]; running: boole
       {visible.map((step, i) => (
         <li key={i} className="flex items-center gap-1.5">
           <span title={step.title} className={cn("inline-flex max-w-[22rem] items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12px]", tone(step))}>
-            <span className="font-semibold">{LABELS[step.kind] ?? step.kind}</span>
+            <span className="font-semibold">{LABELS[step.kind] ? t(LABELS[step.kind]) : step.kind}</span>
             <span className="truncate text-current/80">{step.title}</span>
             {step.ms > 0 && <span className="whitespace-nowrap text-current/50 tabular-nums">{ms(step.ms)}</span>}
           </span>
@@ -47,7 +48,7 @@ export function StepTimeline({ steps, running }: { steps: Step[]; running: boole
       ))}
       {running && (
         <li className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-zinc-300 px-2.5 py-0.5 text-[12px] text-zinc-500">
-          <span className="size-1.5 animate-pulse rounded-full bg-tally" /> en cours
+          <span className="size-1.5 animate-pulse rounded-full bg-tally" /> {t("en cours")}
         </li>
       )}
     </ol>

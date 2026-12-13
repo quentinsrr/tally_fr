@@ -53,6 +53,8 @@ class AskRequest(BaseModel):
     clarification: Clarification | None = None
     sql_only: bool = False
     """Write and check the SQL, do not run it (the user's « SQL seulement »)."""
+    language: Literal["en", "fr"] | None = None
+    """Language of the user's interface, for the step titles (the answer keeps the database's language)."""
     thread: str = Field(default="", max_length=64)
     """The browser's key for the conversation tab, given back by ``/api/runs`` after a reload."""
 
@@ -206,7 +208,11 @@ def create_app(
         _check_conversation(svc, body.conversation_id)
         clarification = body.clarification.model_dump() if body.clarification else None
         result = svc.agent.run(
-            body.question, conversation_id=body.conversation_id, clarification=clarification, sql_only=body.sql_only
+            body.question,
+            conversation_id=body.conversation_id,
+            clarification=clarification,
+            sql_only=body.sql_only,
+            steps_language=body.language,
         )
         return result.to_dict()
 
@@ -247,7 +253,7 @@ def create_app(
 
                 with stoppable(run.stop):
                     svc.agent.run(body.question, conversation_id=body.conversation_id, clarification=clarification,
-                                  emit=emit, sql_only=body.sql_only)  # fmt: skip
+                                  emit=emit, sql_only=body.sql_only, steps_language=body.language)  # fmt: skip
             except Cancelled:
                 log.info("ask.cancelled", run=run.id)
                 runs.emit(run, "error", {"error": "cancelled"})

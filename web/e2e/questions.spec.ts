@@ -114,3 +114,16 @@ test("the model proposes a table description, to review before saving", async ({
   await expect(description).toHaveValue(/description de démonstration/, { timeout: 30_000 });
   await expect(page.getByRole("button", { name: /Enregistrer \(1\)/ })).toBeVisible(); // not saved yet
 });
+
+test("the interface switches to English and back, and the question in progress goes on", async ({ page }) => {
+  await ask(page, HERO);
+  await page.getByRole("button", { name: "en", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Query the data" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Ask/ })).toBeVisible();
+  await expect(page.locator("span", { hasText: /^5 rows$/ })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Schema", { exact: true }).first()).toBeVisible(); // step labels too
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  if (process.env.E2E_SCREENSHOT_EN) await page.screenshot({ path: process.env.E2E_SCREENSHOT_EN, fullPage: true });
+  await page.getByRole("button", { name: "fr", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Interroger les données" })).toBeVisible();
+});

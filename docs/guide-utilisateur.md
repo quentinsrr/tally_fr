@@ -92,6 +92,15 @@ question. Signalez-la aussi avec **👎** sous la réponse, en disant en quelque
 la liste de l'administrateur (écran « Évaluation » de la base), qui peut l'ajouter aux questions de test avec la bonne
 requête, pour que Tally s'en serve d'exemple. **👍** indique qu'une réponse est juste ; recliquer annule.
 
+## Français ou anglais
+
+Les boutons **FR** et **EN**, en bas de la barre de gauche, changent la langue de l'interface : menus, boutons,
+messages et titres des étapes. Le choix est gardé par le navigateur ; au premier passage, Tally prend la langue du
+navigateur. Une question en cours continue pendant le changement.
+
+La réponse elle-même et le format des nombres suivent la langue réglée pour la base par l'administrateur
+(`reporting.language` de la couche sémantique), quelle que soit la langue de l'interface.
+
 ## Historique et favoris
 
 La colonne de droite liste vos conversations (✎ pour renommer, × pour supprimer) et vos questions favorites :
