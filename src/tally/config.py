@@ -50,6 +50,10 @@ def _split(value: object) -> object:
     return value
 
 
+DEFAULT_READER_PASSWORD = "tally_reader"
+"""The reader password of the demo database, published in the repository."""
+
+
 class Settings(BaseSettings):
     """Tally's settings, read from the environment (``TALLY_*``) and the ``.env`` profile."""
 
@@ -64,7 +68,8 @@ class Settings(BaseSettings):
     reader_database_url: str = ""
     """Read-only login every generated query runs as. Empty = database_url with the reader role's credentials."""
     reader_role: str = "tally_reader"
-    reader_password: str = "tally_reader"
+    reader_password: str = DEFAULT_READER_PASSWORD
+    """The demo's well-known password: `tally setup-reader` refuses it for a real database."""
     scoped_reader_role: str = "tally_scoped_reader"
     """NOLOGIN role (granted to the reader) whose row-level security policy admits only TALLY_REGION_SCOPE's rows."""
     data_schema: str = "public"

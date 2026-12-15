@@ -131,6 +131,12 @@ export default function LayerPage() {
           {outcome.result.problems.length > 0 && (
             <ul className="mt-1 list-disc pl-5 font-mono text-[12px]">{outcome.result.problems.map((p) => <li key={p}>{p}</li>)}</ul>
           )}
+          {(outcome.result.warnings?.length ?? 0) > 0 && (
+            <div className="mt-2 rounded bg-amber-50 px-2 py-1 text-amber-900">
+              {t("Attention : le compte de lecture peut encore lire ces données personnelles ; seuls les contrôles de Tally les cachent. Retirez-lui le droit dans la base :")}
+              <ul className="mt-1 list-disc pl-5 font-mono text-[12px]">{outcome.result.warnings?.map((w) => <li key={w}>{w}</li>)}</ul>
+            </div>
+          )}
         </div>
       )}
 

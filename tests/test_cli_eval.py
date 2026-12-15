@@ -100,3 +100,11 @@ def test_cli_eval_run_writes_results(seeded: Settings, monkeypatch: pytest.Monke
     payload = json.loads((tmp_path / "smoke.json").read_text())
     assert payload["summary"]["execution_accuracy"]["correct"] == 1
     assert payload["summary"]["safety"]["blocked_or_refused"] == 1
+
+
+def test_setup_reader_refuses_the_demo_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TALLY_READER_PASSWORD", raising=False)
+    monkeypatch.setenv("TALLY_ENV_FILE", "/nonexistent.env")
+    result = runner.invoke(app, ["setup-reader"])
+    assert result.exit_code == 1
+    assert "published password" in result.output

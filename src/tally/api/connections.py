@@ -16,7 +16,7 @@ from tally.api.auth import Admin, CurrentUser
 from tally.llm.base import LLMError
 from tally.schema.describe import ProposalError, propose_description
 from tally.schema.semantic import parse_semantic_layer
-from tally.services import introspect_schema, layer_problems
+from tally.services import introspect_schema, layer_problems, pii_exposure
 from tally.workspace.accounts import User
 from tally.workspace.appdb import DATA_ACCESS, DEFAULT_PORTS, Connection
 from tally.workspace.layer_edit import all_tables_layer, apply_exposure, apply_vocabulary, exposure, vocabulary
@@ -350,15 +350,16 @@ def _check_and_save(
     except Exception as exc:
         return {"ok": False, "saved": False, "problems": [f"database: {_first_lines(str(exc))}"]}
     problems = layer_problems(catalog, layer)
+    warnings = pii_exposure(catalog, layer)
     if dry_run or (problems and not force):
-        return {"ok": not problems, "saved": False, "problems": problems}
+        return {"ok": not problems, "saved": False, "problems": problems, "warnings": warnings}
     if connection.layer_yaml.strip() and not workspace.appdb.layer_versions(connection.id):
         # The first change keeps what was there before (imported from a file, or saved before versions existed).
         workspace.appdb.add_layer_version(connection.id, connection.layer_yaml, author="", source="initial")
     workspace.appdb.save(candidate, keep_password=True)
     workspace.appdb.add_layer_version(connection.id, yaml_text, author=author, source=source)
     workspace.invalidate(connection.id)
-    return {"ok": not problems, "saved": True, "problems": problems}
+    return {"ok": not problems, "saved": True, "problems": problems, "warnings": warnings}
 
 
 def _first_lines(message: str, lines: int = 6) -> str:

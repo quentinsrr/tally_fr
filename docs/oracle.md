@@ -20,9 +20,17 @@ CREATE PROFILE tally_profile LIMIT CPU_PER_CALL 6000 LOGICAL_READS_PER_CALL 5000
 ALTER USER tally_reader PROFILE tally_profile;
 ```
 
-Oracle has no column-level SELECT grant. To hide personal data either mark the columns `pii: true` in the semantic
-layer (the validator then refuses any query that selects them, directly or through `SELECT *`), or, stronger, grant
-SELECT on a view that leaves them out instead of the table.
+Oracle has no column-level SELECT grant. Mark the personal-data columns `pii: true` in the semantic layer (the
+validator then refuses any query that selects them, directly or through `SELECT *`), **and** grant SELECT on a view
+that leaves them out instead of the table, so that the database refuses them too:
+
+```sql
+CREATE VIEW app_owner.patients_v AS SELECT stay_id, unit_id, admitted_at, discharged_at FROM app_owner.patients;
+GRANT SELECT ON app_owner.patients_v TO tally_reader;  -- and no grant on app_owner.patients
+```
+
+While a marked column is still readable by the reader account, `tally validate-layer` and the save of the tables or
+the semantic layer warn about it: only Tally's own checks stand in the way.
 
 `PLAN_TABLE` (a public temporary table on Oracle 12c+) must be usable: Tally runs `EXPLAIN PLAN` before each query to
 refuse plans estimated too large (`TALLY_MAX_PLAN_ROWS`, `TALLY_MAX_PLAN_COST`).
@@ -54,8 +62,13 @@ TALLY_STATEMENT_TIMEOUT_MS=30000
 ## Limits
 
 - Identifiers created with quotes in mixed case (`"MyTable"`) are not supported; unquoted names are.
-- Row-level security (`TALLY_REGION_SCOPE`) is PostgreSQL only; on Oracle use VPD policies on the reader account.
-- History and the audit log are kept in memory only (lost when the API restarts).
+- Row-level security (`TALLY_REGION_SCOPE`) is PostgreSQL only and applies to the whole instance, not to a user.
+  To give users different rows (one care unit, one site), declare **one connection per scope**, each with its own
+  reader account restricted in Oracle (views filtered on the scope, or a VPD policy on that account), and give each
+  user only the connections they may query (Administration screen). The database then enforces the scope, whatever
+  SQL the model writes.
+- In the web application, history and the audit log are kept in Tally's own database (`instance/tally.db`). With a
+  single Oracle database set by environment variables (CLI, MCP server), they are kept in memory only.
 
 ## Benchmark
 

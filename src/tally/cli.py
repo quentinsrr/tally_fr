@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.syntax import Syntax
 from rich.table import Table
 
-from tally.config import Settings, load_settings
+from tally.config import DEFAULT_READER_PASSWORD, Settings, load_settings
 from tally.logging_config import configure_logging
 
 app = typer.Typer(help="Tally: ask your database questions in plain English.", no_args_is_help=True)
@@ -200,7 +200,7 @@ def validate_layer(
     from pydantic import ValidationError
 
     from tally.schema.semantic import load_semantic_layer
-    from tally.services import introspect_schema, layer_problems
+    from tally.services import introspect_schema, layer_problems, pii_exposure
 
     settings = _settings()
     path = path or settings.semantic_layer_file
@@ -223,6 +223,8 @@ def validate_layer(
     problems = layer_problems(catalog, layer)
     for problem in problems:
         err.print(f"[red]x[/red] {problem}")
+    for warning in pii_exposure(catalog, layer):
+        err.print(f"[yellow]![/yellow] {warning}")
     undocumented = [t for t in catalog.tables.values() if not t.description]
     if undocumented:
         console.print(f"[yellow]tables without a description:[/yellow] {', '.join(t.name for t in undocumented)}")
@@ -245,6 +247,12 @@ def setup_reader_command(
     from tally.services import load_layer
 
     settings = _settings()
+    if settings.reader_password == DEFAULT_READER_PASSWORD:
+        err.print(
+            "[red]x[/red] TALLY_READER_PASSWORD is the demo's published password: "
+            "set a strong one before creating the reader role"
+        )
+        raise typer.Exit(1)
     layer = load_layer(settings)
     with connect(settings.database_url) as conn:
         granted = setup_reader(

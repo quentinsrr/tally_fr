@@ -148,7 +148,7 @@ def test_connections_api_from_creation_to_a_question(client: TestClient) -> None
     assert broken.json()["saved"] is False and any("orders.nope" in p for p in broken.json()["problems"])
     assert client.put("/api/connections/lumora/layer", json={"yaml": "tables: [1, 2"}).json()["saved"] is False
     saved = client.put("/api/connections/lumora/layer", json={"yaml": layer}).json()
-    assert saved == {"ok": True, "saved": True, "problems": []}
+    assert saved == {"ok": True, "saved": True, "problems": [], "warnings": []}
     assert client.get("/api/connections/lumora/layer").json()["yaml"] == layer
 
     health = client.get("/health", params={"connection": "lumora"}).json()

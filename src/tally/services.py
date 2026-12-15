@@ -257,6 +257,22 @@ def introspect_schema(settings: Settings, layer: SemanticLayer = EMPTY_LAYER) ->
         db.close()
 
 
+def pii_exposure(catalog: Catalog, layer: SemanticLayer) -> list[str]:
+    """Personal-data columns the reader account can still read: only the validator stands in the way.
+
+    Not a blocking problem (marking a column is how an administrator hides it first), but the database should
+    refuse it too: revoke the column grant on PostgreSQL (`tally setup-reader`), grant a view without it on Oracle.
+    """
+    return [
+        f"tables.{table}.columns.{column}: personal data still readable by the reader account "
+        "(only Tally's checks hide it: revoke the column on PostgreSQL, grant a view without it on Oracle)"
+        for table, meta in layer.tables.items()
+        if meta.allowed and (info := catalog.tables.get(table)) is not None
+        for column, column_meta in meta.columns.items()
+        if column_meta.pii and info.column(column) is not None
+    ]
+
+
 def layer_problems(catalog: Catalog, layer: SemanticLayer) -> list[str]:
     """References in the semantic layer that the database does not have (typos, renamed or ungranted tables)."""
     problems: list[str] = []

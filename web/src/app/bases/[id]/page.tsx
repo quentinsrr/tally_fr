@@ -49,7 +49,7 @@ export default function TablesPage() {
   const [open, setOpen] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string; problems?: string[] } | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string; problems?: string[]; warnings?: string[] } | null>(null);
   const name = connections.find((c) => c.id === id)?.name ?? id;
 
   const load = useCallback(() => {
@@ -122,7 +122,7 @@ export default function TablesPage() {
       const body = Object.fromEntries(changed.map((n) => [n, changeOf(initial[n], draft[n]) as TableChange]));
       const result = await api.saveTables(id, body);
       if (result.saved) {
-        setMessage({ ok: true, text: tn(changed.length, "{n} table mise à jour. Les prochaines questions en tiennent compte.", "{n} tables mises à jour. Les prochaines questions en tiennent compte.") });
+        setMessage({ ok: true, text: tn(changed.length, "{n} table mise à jour. Les prochaines questions en tiennent compte.", "{n} tables mises à jour. Les prochaines questions en tiennent compte."), warnings: result.warnings });
         load();
       } else {
         setMessage({ ok: false, text: t("Rien n’a été enregistré :"), problems: result.problems });
@@ -156,6 +156,12 @@ export default function TablesPage() {
         <div className={cn("rounded-md px-3 py-2 text-[13px]", message.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>
           {message.text}
           {message.problems && <ul className="mt-1 list-disc pl-5">{message.problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+          {message.warnings && message.warnings.length > 0 && (
+            <div className="mt-2 rounded bg-amber-50 px-2 py-1 text-amber-900">
+              {t("Attention : le compte de lecture peut encore lire ces données personnelles ; seuls les contrôles de Tally les cachent. Retirez-lui le droit dans la base :")}
+              <ul className="mt-1 list-disc pl-5 font-mono text-[12px]">{message.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+            </div>
+          )}
         </div>
       )}
       {!tables ? <p className="text-[13px] text-zinc-500">{t("Lecture du schéma…")}</p> : (

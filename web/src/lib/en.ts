@@ -608,4 +608,6 @@ export const EN: Record<string, string> = {
   "⤓ Télécharger (CSV)": "⤓ Download (CSV)",
   "⤓ Télécharger (les {n} lignes affichées)": "⤓ Download (the {n} rows shown)",
   "👎 : écran Évaluation de chaque base": "👎: Evaluation screen of each database",
+  "Attention : le compte de lecture peut encore lire ces données personnelles ; seuls les contrôles de Tally les cachent. Retirez-lui le droit dans la base :":
+    "Warning: the reader account can still read this personal data; only Tally's checks hide it. Revoke its access in the database:",
 };

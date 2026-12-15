@@ -375,7 +375,7 @@ export type Vocabulary = {
   semantic_views: { name: string; description: string; synonyms: string[]; notes: string[]; columns: Record<string, string>; sql: string }[];
   joins: [string, string][];
 };
-export type LayerSave = { ok: boolean; saved: boolean; problems: string[] };
+export type LayerSave = { ok: boolean; saved: boolean; problems: string[]; warnings?: string[] };
 export type ConnectionList = { default: string | null; connections: ConnectionSummary[] };
 
 const send = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });

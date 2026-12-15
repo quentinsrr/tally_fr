@@ -99,7 +99,9 @@ def test_hidden_tables_and_marked_columns_are_refused(client: TestClient) -> Non
     pii = [c for c, v in customers.items() if v["pii"]] + ["country_code"]
     body = {"tables": {"campaigns": {"allowed": False}, "customers": {"pii": pii}}}
     saved = client.put("/api/connections/lumora/tables", json=body).json()
-    assert saved == {"ok": True, "saved": True, "problems": []}
+    assert {k: saved[k] for k in ("ok", "saved", "problems")} == {"ok": True, "saved": True, "problems": []}
+    # Marked here, but still granted in the database: saved, with a warning naming it.
+    assert [w.split(":")[0] for w in saved["warnings"]] == ["tables.customers.columns.country_code"]
     hidden = client.post("/api/validate", json={"sql": "SELECT name FROM campaigns"}).json()
     assert hidden["ok"] is False and hidden["violations"][0]["code"] == "unknown_table"
     marked = client.post("/api/validate", json={"sql": "SELECT country_code FROM customers"}).json()
@@ -124,7 +126,7 @@ def test_layer_versions_dry_run_and_restore(client: TestClient) -> None:
     checked = client.put(base, json={"yaml": original + "\njoins: [[orders.nope, customers.id]]\n", "dry_run": True})
     assert checked.json()["saved"] is False and checked.json()["problems"]
     fine = client.put(base, json={"yaml": original, "dry_run": True}).json()
-    assert fine == {"ok": True, "saved": False, "problems": []}
+    assert fine == {"ok": True, "saved": False, "problems": [], "warnings": []}
     assert len(client.get(f"{base}/versions").json()["versions"]) == 1  # a check saves nothing
 
     body = {"tables": {"customers": {"description": "Les clients", "synonyms": ["acheteurs"]}}}
@@ -230,7 +232,7 @@ def test_vocabulary_screen_saves_a_checked_version(client: TestClient) -> None:
     current = client.get(f"{base}/vocabulary").json()
     assert current["metrics"] and current["semantic_views"] and current["rules"]
     saved = client.put(f"{base}/vocabulary", json={"rules": [*current["rules"], "Une règle ajoutée."]}).json()
-    assert saved == {"ok": True, "saved": True, "problems": []}
+    assert saved == {"ok": True, "saved": True, "problems": [], "warnings": []}
     assert client.get(f"{base}/vocabulary").json()["rules"][-1] == "Une règle ajoutée."
     assert client.get(f"{base}/layer/versions").json()["versions"][0]["source"] == "rules"
     # Checked against the database like any change: a join on an unknown column is refused.
