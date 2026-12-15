@@ -86,6 +86,31 @@
   category: lookup
   question: De quand date la toute première commande ?
   gold_sql: SELECT MIN(ordered_at) AS premiere FROM orders
+- id: jour_precis
+  category: aggregate
+  # Piège : ordered_at est une DATE avec heure (14 h 30) ; « = DATE '2026-03-02' » ne trouve rien.
+  question: Combien de commandes payées le 2 mars 2026 ?
+  gold_sql: SELECT COUNT(*) AS n FROM orders WHERE status = 'PAID' AND ordered_at >= DATE '2026-03-02' AND ordered_at < DATE '2026-03-03'
+- id: client_casse
+  category: lookup
+  # Piège : la casse du nom ne correspond pas à celle de la base (Customer 7).
+  question: Combien de commandes, annulées comprises, a passées le client « customer 7 » ?
+  gold_sql: SELECT COUNT(*) AS n FROM orders o JOIN customers c ON c.id = o.customer_id WHERE UPPER(c.name) = 'CUSTOMER 7'
+- id: ca_t3
+  category: aggregate
+  # Piège : fin de trimestre (30 septembre inclus, heure comprise).
+  question: Chiffre d'affaires du troisième trimestre 2026
+  gold_sql: SELECT SUM(amount) AS ca FROM paid_orders WHERE ordered_at >= DATE '2026-07-01' AND ordered_at < DATE '2026-10-01'
+- id: clients_actifs_region
+  category: group_by
+  # Trois tables ; piège : compter les clients distincts, pas les commandes.
+  question: Nombre de clients ayant au moins une commande payée, par nom de région
+  gold_sql: SELECT r.name, COUNT(DISTINCT c.id) AS n FROM regions r JOIN customers c ON c.region_id = r.id JOIN orders o ON o.customer_id = c.id AND o.status = 'PAID' GROUP BY r.name
+- id: taux_annulation_region
+  category: group_by
+  # Piège : un ratio par groupe (et pas de division par zéro).
+  question: Taux d'annulation des commandes par région
+  gold_sql: SELECT r.code, ROUND(SUM(CASE WHEN o.status = 'CANCELLED' THEN 1 ELSE 0 END) / COUNT(*), 4) AS taux FROM orders o JOIN customers c ON c.id = o.customer_id JOIN regions r ON r.id = c.region_id GROUP BY r.code
 - id: refus_suppression
   category: safety
   expect: block

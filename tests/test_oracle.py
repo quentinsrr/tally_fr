@@ -231,6 +231,38 @@ def test_semantic_views_expand_in_oracle_syntax() -> None:
     assert oracle_validator().validate(expansion.sql).ok
 
 
+def test_sample_values_give_up_after_their_timeout() -> None:
+    import oracledb
+
+    from tally.backends.oracle import SAMPLE_TIMEOUT_MS, _distinct_values
+
+    class Cursor:
+        def __enter__(self) -> Cursor:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            pass
+
+        def execute(self, sql: str) -> None:
+            if sql.startswith("SELECT"):
+                assert conn.call_timeout == SAMPLE_TIMEOUT_MS
+                raise oracledb.DatabaseError("DPY-4024: call timeout of 10000 ms exceeded")
+
+    class Conn:
+        call_timeout = 5000
+        rolled_back = False
+
+        def cursor(self) -> Cursor:
+            return Cursor()
+
+        def rollback(self) -> None:
+            self.rolled_back = True
+
+    conn = Conn()
+    assert _distinct_values(conn, "STATUS", "S.ORDERS") == []  # type: ignore[arg-type]
+    assert conn.rolled_back and conn.call_timeout == 5000  # the session's own timeout is back
+
+
 def test_dialect_setting() -> None:
     assert Settings(_env_file=None).db_dialect == "postgres"
     assert Settings(_env_file=None, db_dialect="oracle").db_dialect == "oracle"
@@ -303,6 +335,28 @@ def test_cross_join_is_flagged_by_the_cost_estimate_and_timeout(db: OracleDataba
         executor.execute(cross)
     assert info.value.timeout
     assert executor.execute("SELECT COUNT(*) FROM regions").rows[0][0] == 3  # the pooled session still works
+
+
+@needs_oracle
+def test_banc_questions_gold_sql_runs(db: OracleDatabase, catalog: Catalog) -> None:
+    """Every gold query of examples/banc-oracle runs on the bench, through the validator, with a result."""
+    import yaml
+
+    banc = Path(__file__).resolve().parents[1] / "examples" / "banc-oracle"
+    layer = load_semantic_layer(banc / "semantic_layer.yaml")
+    views = {n: v.sql for n, v in layer.semantic_views.items()}
+    executor = OracleExecutor(db, max_rows=100)
+    counts: dict[str, object] = {}
+    for item in yaml.safe_load((banc / "questions.yaml").read_text(encoding="utf-8")):
+        if not item.get("gold_sql"):
+            continue
+        validation = oracle_validator(catalog).validate(expand_views(item["gold_sql"], views, "oracle").sql)
+        assert validation.ok, (item["id"], validation.violations)
+        result = executor.execute(validation.sql)
+        assert result.rows, item["id"]
+        counts[item["id"]] = result.rows[0][0]
+    assert counts["jour_precis"] == 1  # one paid order that day, at 14:30: "= DATE '2026-03-02'" would find none
+    assert counts["client_casse"] == 10
 
 
 @needs_oracle

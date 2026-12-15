@@ -143,7 +143,7 @@ class Settings(BaseSettings):
     today: dt.date | None = None
     """The date the agent treats as today. None = the real date (the demo profile pins it for reproducible dates)."""
 
-    # ---- schema retrieval embeddings (optional, cloud)
+    # ---- schema retrieval embeddings (optional: local with Ollama, or cloud)
     embeddings: EmbeddingProviderKind = "off"
     embedding_model: str = ""
     """Empty = the embedding provider's default (DEFAULT_EMBEDDING_MODELS)."""

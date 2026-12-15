@@ -278,16 +278,31 @@ def introspect_oracle(
     return Catalog(tables=tables, views=views, layer=layer, joins=sorted(set(joins)))
 
 
+TIMEOUT_CODES = frozenset({"DPY-4024", "ORA-03156", "DPI-1067", "ORA-01013"})
+"""Errors of a call cancelled by its timeout (thin and thick modes)."""
+SAMPLE_TIMEOUT_MS = 10_000
+"""Limit of the query that reads a column's sample values while the schema is read."""
+
+
 def _distinct_values(conn: oracledb.Connection, column_sql: str, source_sql: str) -> list[str]:
     query = (
         f"SELECT TO_CHAR({column_sql}), COUNT(*) FROM {source_sql} WHERE {column_sql} IS NOT NULL "  # noqa: S608
         f"GROUP BY TO_CHAR({column_sql}) ORDER BY 2 DESC, 1 FETCH FIRST {MAX_SAMPLE_DISTINCT + 1} ROWS ONLY"
     )
-    with conn.cursor() as cur:
-        cur.execute("SET TRANSACTION READ ONLY")
-        cur.execute(query)
-        values = cur.fetchall()
-    conn.rollback()
+    # A full scan of a large production table can take minutes: past the limit the column simply gets no samples.
+    previous, conn.call_timeout = conn.call_timeout, SAMPLE_TIMEOUT_MS
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET TRANSACTION READ ONLY")
+            cur.execute(query)
+            values = cur.fetchall()
+    except oracledb.DatabaseError as exc:
+        if not any(code in str(exc) for code in TIMEOUT_CODES):
+            raise
+        values = []
+    finally:
+        conn.rollback()
+        conn.call_timeout = previous
     return [str(v[0]) for v in values] if 0 < len(values) <= MAX_SAMPLE_DISTINCT else []
 
 
@@ -417,7 +432,7 @@ def _error(exc: oracledb.Error) -> QueryError:
     error = exc.args[0] if exc.args else None
     full_code = str(getattr(error, "full_code", "") or "")
     message = str(getattr(error, "message", exc)).splitlines()[0][:300]
-    if full_code in {"DPY-4024", "ORA-03156", "DPI-1067", "ORA-01013"}:
+    if full_code in TIMEOUT_CODES:
         return QueryError(
             "the query was cancelled by the statement timeout; aggregate or filter more", code="timeout", timeout=True
         )

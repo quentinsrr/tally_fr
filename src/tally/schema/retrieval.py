@@ -5,7 +5,7 @@ and render a compact schema context for the prompt (never the whole schema, unle
 
 Scoring is BM25 over one document per table, view and metric (names, descriptions, synonyms, column names and
 sample values), on the question expanded with the semantic layer's synonyms. An optional embedding model can be
-fused in (`TALLY_EMBEDDINGS=openrouter`); nothing runs locally.
+fused in: local with `TALLY_EMBEDDINGS=ollama`, or a cloud one with `TALLY_EMBEDDINGS=openrouter`.
 """
 
 from __future__ import annotations

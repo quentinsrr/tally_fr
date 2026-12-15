@@ -344,3 +344,21 @@ def test_a_conversational_message_gets_a_reply_in_words_without_a_query(services
     agent.run("Only EU", conversation_id=first.conversation_id)
     prompt = model.prompts[3][1]["content"]
     assert "Answer: It is net revenue" in prompt and "order_revenue" in prompt
+
+
+def test_a_reply_in_words_with_a_made_up_number_reads_the_data_instead(services: Services) -> None:
+    store = InMemoryStore()
+    model = ScriptedModel(
+        [
+            sql_reply(NET_BY_REGION),
+            "North America led.",
+            {"action": "reply", "reply": "Europe made 98,765.43 last quarter."},  # not in the conversation
+            sql_reply(NET_BY_REGION.replace("GROUP BY", "AND region_code = 'EU' GROUP BY")),
+            "EU only.",
+        ]
+    )
+    agent = make_agent(services, llm=model, store=store)
+    first = agent.run("What was net revenue by region last calendar quarter?")
+    europe = agent.run("And how much did Europe make?", conversation_id=first.conversation_id)
+    assert europe.answer_source != "conversation" and europe.sql and europe.corrections == 1
+    assert "98,765.43" in model.prompts[3][-1]["content"]  # the correction names the number

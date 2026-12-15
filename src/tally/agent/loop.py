@@ -84,7 +84,8 @@ class AgentConfig:
     max_tokens: int = 4000
     answer_max_tokens: int = 3000
     temperature: float = 0.0
-    today: dt.date = dt.date(2026, 10, 1)
+    today: dt.date = field(default_factory=lambda: dt.datetime.now(dt.UTC).date())
+    """The date questions are relative to (the services pass the settings' one, pinned for the demo)."""
     region_scope: str = "*"
     generate_answer: bool = True
     allow_explain: bool = True
@@ -472,6 +473,16 @@ class Agent:
             sink.step("blocked", "The model declined the request", result.blocked, t0)
             return {"route": "end"}
         if plan.action == "reply":  # the conversation already holds the answer: no query, no data read
+            unsupported = self._reply_unsupported(state, plan.reply)
+            if unsupported:
+                # A number the conversation does not hold was made up: the data must be read instead.
+                result.attempts.append(Attempt(sql="", stage="reply", error=f"unsupported numbers: {unsupported}"))
+                sink.step("correction", "The reply quotes numbers the conversation does not hold", {}, t0)
+                return self._next_attempt(
+                    state,
+                    f"your reply quotes numbers that appear nowhere in the conversation ({', '.join(unsupported)}). "
+                    'Use action "sql" to compute them from the data.',
+                )
             result.status, result.answer, result.answer_source = "answered", plan.reply, "conversation"
             result.attempts.append(Attempt(sql="", stage="reply"))
             sink.step(
@@ -844,6 +855,25 @@ class Agent:
             path.write_text(json.dumps(trace, indent=1, default=str, ensure_ascii=False), encoding="utf-8")
         except OSError:
             return  # a trace must never break an answer
+
+    def _reply_unsupported(self, state: _State, reply: str) -> list[str]:
+        """Numbers of a reply in words that the conversation shown to the model does not hold."""
+        cfg = self.config
+        turns = state["answered"][-cfg.history_turns :] if cfg.history_turns > 0 else []
+        shown = cfg.send_rows_to_model
+        texts = [state["result"].question]
+        for t in turns:
+            texts += [t.question, f"{t.row_count}", t.answer if shown else ""]
+        check = check_answer(
+            reply,
+            [row for t in turns for row in (t.preview if shown else [])],
+            question="\n".join(texts),
+            columns=[c for t in turns for c in t.columns],
+            sql="\n".join(t.sql for t in turns),
+            today=cfg.today,
+            language=self._language(),
+        )
+        return check.unsupported
 
     def _language(self) -> str:
         return self.catalog.layer.reporting.language if self.config.semantic_layer else "en"
