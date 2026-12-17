@@ -93,8 +93,48 @@ def llm_check(
         err.print(f"[red]failed:[/red] {exc}")
         raise typer.Exit(1) from exc
     console.print(f"[green]ok[/green] {reply.model} answered in {time.monotonic() - started:.1f} s: {reply.text!r}")
+    if settings.llm_provider != "fake":
+        _llm_check_long_prompt(llm)
     if settings.llm_answer_model:
         console.print(f"answer step model: {settings.llm_answer_model}")
+
+
+LONG_CHECK_TABLES = 200
+"""Tables of the made-up schema of the long-prompt check: about 4,000 tokens, the size of a real question's prompt."""
+
+
+def _llm_check_long_prompt(llm: Any) -> None:
+    """Send a prompt as long as a real question's.
+
+    Some graphics setups answer short prompts well and long ones with garbage (an Intel integrated card whose
+    driver cuts long computations), which a short check never shows.
+    """
+    import time
+
+    from tally.llm.base import LLMError
+
+    schema = "\n".join(f"- table t{i}: columns id, name, amount_{i}, created_at" for i in range(LONG_CHECK_TABLES))
+    started = time.monotonic()
+    try:
+        reply = llm.complete(
+            [
+                {"role": "system", "content": "Reply with one SQL query and nothing else."},
+                {"role": "user", "content": f"Schema:\n{schema}\n\nCount the rows of the table t7."},
+            ],
+            max_tokens=64,
+        )
+    except LLMError as exc:
+        err.print(f"[red]failed on a long prompt:[/red] {exc}")
+        raise typer.Exit(1) from exc
+    text = reply.text.lower()
+    if "select" not in text or "t7" not in text:
+        err.print(
+            f"[red]failed:[/red] a long prompt (~4,000 tokens) got an incoherent reply: {reply.text[:80]!r}. "
+            "The model server computes wrongly on real questions. On an Intel integrated card (Vulkan), lower "
+            "TALLY_OLLAMA_NUM_BATCH (e.g. 64) and see docs/deploiement.md."
+        )
+        raise typer.Exit(1)
+    console.print(f"[green]ok[/green] long prompt (~4,000 tokens) answered in {time.monotonic() - started:.1f} s")
 
 
 @app.command()

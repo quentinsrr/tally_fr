@@ -253,8 +253,17 @@ chaque modèle chargé la part tenue par la carte graphique (« 100 % carte grap
 
   **Charabia ou réponse vide** (« empty answer from Ollama ») sur certaines questions : le calcul Vulkan de la puce
   Intel déraille sur des prompts longs lus par lots de 512 jetons (vu sur la base démo, schéma complet d'environ 3 000
-  jetons ; Ollama a même planté une fois). Mettre « Taille des lots de lecture » à 256 dans Réglages
-  (`TALLY_OLLAMA_NUM_BATCH`) : réponse correcte, même vitesse.
+  jetons ; Ollama a même planté une fois). Cause : le pilote `i915` coupe tout calcul plus long que
+  `preempt_timeout_ms` (journal du noyau : « GPU HANG … preemption time out »), et un lot de jetons trop gros le
+  dépasse. Baisser « Taille des lots de lecture » dans Réglages (`TALLY_OLLAMA_NUM_BATCH`) : 256 suffit sur la base
+  démo, 64 sur des prompts de 5 000 jetons. Ou allonger ce délai (à refaire à chaque démarrage) :
+
+  ```bash
+  cat /sys/class/drm/card*/engine/rcs0/preempt_timeout_ms          # 640 par défaut
+  echo 30000 | sudo tee /sys/class/drm/card*/engine/rcs0/preempt_timeout_ms
+  ```
+
+  `tally llm-check` (et `./tally.sh verifier`) envoie un prompt long de ce type et signale une réponse incohérente.
 
   Mesuré sur un portable Intel i7-1185G7 (Iris Xe, 32 Go), `qwen2.5-coder:14b` : lecture du prompt 12,8 → 42 jetons/s,
   écriture inchangée (~4 jetons/s, limitée par la mémoire partagée). Les prompts de Tally étant longs, une question passe

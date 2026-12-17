@@ -108,3 +108,19 @@ def test_setup_reader_refuses_the_demo_password(monkeypatch: pytest.MonkeyPatch)
     result = runner.invoke(app, ["setup-reader"])
     assert result.exit_code == 1
     assert "published password" in result.output
+
+
+@pytest.mark.parametrize(("long_reply", "code"), [("SELECT COUNT(*) FROM t7", 0), ("!！的的 Gerry Gerry", 1)])
+def test_llm_check_also_tries_a_long_prompt(monkeypatch: pytest.MonkeyPatch, long_reply: str, code: int) -> None:
+    from tally.llm.base import Completion
+
+    class Model:
+        def complete(self, messages: list[dict[str, str]], max_tokens: int = 0) -> Completion:
+            long = len(messages[-1]["content"]) > 5000
+            return Completion(text=long_reply if long else "SELECT COUNT(*) FROM orders", model="stub")
+
+    monkeypatch.setenv("TALLY_ENV_FILE", "/nonexistent.env")
+    monkeypatch.setattr("tally.llm.factory.build_chat_model", lambda settings: Model())
+    result = runner.invoke(app, ["llm-check", "--provider", "openrouter"])
+    assert result.exit_code == code, result.output
+    assert ("incoherent reply" in result.output) == bool(code)
